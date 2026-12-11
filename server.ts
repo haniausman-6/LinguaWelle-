@@ -2,7 +2,7 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
 import dotenv from 'dotenv';
-import { createApp } from './server/app';
+import { createApp } from './server/app.js';
 
 dotenv.config();
 

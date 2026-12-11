@@ -1,4 +1,4 @@
-import { dailyAI } from './dailyAdaptive';
+import { dailyAI } from './dailyAdaptive.js';
 import express from 'express';
 import type { Request, Response } from 'express';
 import {
@@ -19,7 +19,7 @@ import {
   generateAdaptiveWritingPrompt,
   generateAdaptiveTestQuestions,
   generateAdaptiveListeningExercise,
-} from './geminiService';
+} from './geminiService.js';
 
 export function createApp() {
   const app = express();
