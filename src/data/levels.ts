@@ -1,0 +1,77 @@
+import { CEFRLevel, LevelInfo } from '../types.ts';
+
+export const CEFR_LEVELS: Record<CEFRLevel, LevelInfo> = {
+  A1: {
+    code: 'A1',
+    name: 'Beginner',
+    badgeLabel: 'A1 — Beginner',
+    description: 'Basic everyday German, simple sentences, basic grammar and vocabulary.',
+    focus: 'Everyday greetings, basic questions (W-Fragen), numbers, time, ordering, personal introductions.',
+    typicalSentence: 'Ich heiße Anna. Ich komme aus Berlin und trinke gerne Tee.',
+    grammarScope: [
+      'Personal pronouns (ich, du, er/sie/es...)',
+      'Verb conjugation in present tense (Präsens)',
+      'Articles: der, die, das, ein, eine, kein',
+      'Accusative case (direct object)',
+      'Sentence structure: Verb in position 2; Ja/Nein questions',
+      'Modal verbs: möchten, können (basic)',
+    ],
+    speechSpeed: 0.8,
+  },
+  A2: {
+    code: 'A2',
+    name: 'Elementary',
+    badgeLabel: 'A2 — Elementary',
+    description: 'Everyday communication, more grammar structures, longer sentences, common situations and opinions.',
+    focus: 'Routine tasks, daily routine, past experiences (Perfekt), simple opinions, directions, appointments.',
+    typicalSentence: 'Gestern bin ich mit dem Zug gefahren, weil ich meine Familie besuchen wollte.',
+    grammarScope: [
+      'Perfekt tense with haben vs. sein',
+      'Modal verbs: müssen, dürfen, sollen, wollen, können',
+      'Separable verbs (aufstehen, einkaufen)',
+      'Subordinate clauses with "weil" and "dass"',
+      'Dative case with prepositions (mit, nach, von, zu, bei)',
+      'Two-way prepositions (Wechselpräpositionen)',
+      'Adjective comparisons (schnell, schneller, am schnellsten)',
+    ],
+    speechSpeed: 0.9,
+  },
+  B1: {
+    code: 'B1',
+    name: 'Intermediate',
+    badgeLabel: 'B1 — Intermediate',
+    description: 'Independent communication, connected speech, explanations, experiences, opinions, pros/cons, complex grammar.',
+    focus: 'Expressing thoughts, past narratives (Präteritum), polite requests, hypothetical situations, work/study topics.',
+    typicalSentence: 'Obwohl die Miete relativ hoch ist, würde ich diese Wohnung gerne nehmen, da sie sehr zentral liegt.',
+    grammarScope: [
+      'Konjunktiv II for wishes and polite requests (hätte, wäre, würde)',
+      'Relative clauses in nominative, accusative, and dative (Relativsätze)',
+      'Conjunctions: obwohl, trotzdem, deshalb, damit, um...zu',
+      'Passive voice in present tense (wird gebaut)',
+      'Präteritum of common verbs (gab, sah, ging, dachte)',
+      'Infinitives with "zu" (Es ist wichtig, pünktlich zu sein)',
+      'Genitive case basics (des Tages, der Stadt)',
+    ],
+    speechSpeed: 0.95,
+  },
+  B2: {
+    code: 'B2',
+    name: 'Upper Intermediate',
+    badgeLabel: 'B2 — Upper Intermediate',
+    description: 'Fluent and precise communication, complex sentence structures, detailed opinions/arguments, formal/informal situations, advanced vocabulary.',
+    focus: 'Nuanced discussions, business communication, debate arguments, formal letters/complaints, abstract topics.',
+    typicalSentence: 'In Anbetracht der aktuellen Marktentwicklung halte ich es für unerlässlich, dass wir sowohl Kosten einsparen als auch in Innovation investieren.',
+    grammarScope: [
+      'Passiv with modal verbs and Zustandspassiv',
+      'Two-part connectors (sowohl...als auch, weder...noch, nicht nur...sondern auch, je...desto)',
+      'Konjunktiv I & II in indirect speech and complex hypotheticals',
+      'Noun-verb collocations (Nomen-Verb-Verbindungen: zur Verfügung stehen, in Betracht ziehen)',
+      'Participle constructions as adjectives (Partizipialattribute)',
+      'Advanced prepositional cases with Genitive (während, trotz, wegen, anstelle)',
+      'Subtle modal particles (ja, doch, wohl, mal, eben)',
+    ],
+    speechSpeed: 1.0,
+  },
+};
+
+export const LEVEL_OPTIONS: CEFRLevel[] = ['A1', 'A2', 'B1', 'B2'];

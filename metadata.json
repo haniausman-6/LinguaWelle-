@@ -1,0 +1,10 @@
+{
+  "name": "LinguaWelle",
+  "description": "Comprehensive German learning system for CEFR A1, A2, B1, and B2 with spoken voice tutor, level-appropriate vocabulary, grammar, reading, writing, and exercises.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
