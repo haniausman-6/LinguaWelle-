@@ -27,7 +27,7 @@ dotenv.config();
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   // Open CORS configuration so any client with the link can access API endpoints
   app.use((req, res, next) => {
