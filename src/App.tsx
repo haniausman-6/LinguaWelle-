@@ -25,6 +25,8 @@ import {
   Headphones,
   Flame,
   Search,
+  Menu,
+  X,
 } from 'lucide-react';
 import {
   Message,
@@ -59,6 +61,7 @@ import { achievementService } from './services/achievementService.ts';
 
 type ActivityType =
   | 'dashboard'
+  | 'daily-adaptive'
   | 'curriculum'
   | 'vocabulary'
   | 'grammar'
@@ -76,6 +79,26 @@ export default function App() {
   const [currentLevel, setCurrentLevel] = useState<CEFRLevel>('A2');
   const [currentAssessedLevel, setCurrentAssessedLevel] = useState<CEFRLevel>('A2');
   const [activeActivity, setActiveActivity] = useState<ActivityType>('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const navigate = (activity: ActivityType) => {
+    speechService.cancelSpeech();
+    setActiveActivity(activity);
+    setMobileMenuOpen(false);
+  };
+  const learningNav: { id: ActivityType; label: string; icon: typeof Home }[] = [
+    { id: 'dashboard', label: 'Home', icon: Home },
+    { id: 'curriculum', label: 'Learning path', icon: Compass },
+    { id: 'vocabulary', label: 'Vocabulary', icon: BookOpen },
+    { id: 'grammar', label: 'Grammar', icon: Sliders },
+    { id: 'daily-adaptive', label: 'Daily Practice', icon: Award },
+    { id: 'exercises', label: 'Exercises', icon: CheckCircle2 },
+    { id: 'revision', label: 'Review mistakes', icon: RotateCcw },
+    { id: 'test', label: 'Level Test', icon: Award },
+    { id: 'dialogue', label: 'Speaking', icon: MessageSquare },
+    { id: 'writing', label: 'Writing', icon: PenTool },
+    { id: 'reading', label: 'Reading', icon: FileText },
+    { id: 'listening', label: 'Listening', icon: Headphones },
+  ];
   const [showDailyPracticeModal, setShowDailyPracticeModal] = useState<boolean>(false);
   const [curriculumTopicId, setCurriculumTopicId] = useState<string | undefined>(undefined);
 
@@ -602,212 +625,29 @@ export default function App() {
       id="german-tutor-app"
       className="flex flex-col h-[100dvh] w-full bg-stone-100 dark:bg-stone-950 text-stone-900 dark:text-stone-100 font-sans select-none overflow-hidden"
     >
-      {/* Top Navigation Bar */}
-      <header
-        id="app-header"
-        className="shrink-0 h-14 sm:h-16 border-b border-stone-200/80 dark:border-stone-800 bg-white/95 dark:bg-stone-900/95 backdrop-blur-md px-3 sm:px-6 flex items-center justify-between z-20 gap-2"
-      >
-        <button
-          id="app-logo-home-btn"
-          onClick={() => {
-            speechService.cancelSpeech();
-            setActiveActivity('dashboard');
-          }}
-          className="flex items-center gap-2 sm:gap-3 shrink-0 text-left hover:opacity-90 transition-opacity cursor-pointer"
-        >
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-amber-700 text-white flex items-center justify-center font-bold text-sm sm:text-base shadow-xs shrink-0">
-            DE
-          </div>
-          <div>
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <h1 className="text-sm sm:text-base font-bold text-stone-900 dark:text-stone-100 tracking-tight">
-                <span className="hidden xs:inline">LinguaWelle</span>
-                <span className="xs:hidden">LinguaWelle</span>
-              </h1>
-            </div>
-            <p className="text-[11px] text-stone-500 dark:text-stone-400 hidden sm:block">
-              Spoken German Tutor &amp; Multi-Level Curriculum (A1–B2)
-            </p>
-          </div>
+      {/* Compact responsive header: no controls can overflow on small screens. */}
+      <header id="app-header" className="shrink-0 border-b border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 px-3 sm:px-6 py-2 flex items-center gap-2 z-30">
+        <button aria-label="Go to homepage" onClick={() => navigate('dashboard')} className="flex min-w-0 items-center gap-2 mr-auto text-left">
+          <span className="w-10 h-10 rounded-xl bg-amber-700 text-white font-bold flex items-center justify-center shrink-0">LW</span>
+          <span className="font-extrabold text-base sm:text-lg truncate">LinguaWelle</span>
         </button>
-
-        {/* Global CEFR Level Selector */}
-        <div className="flex items-center shrink-0">
-          <LevelSelector
-            currentLevel={currentLevel}
-            onSelectLevel={handleLevelChange}
-            disabled={isProcessing}
-          />
-        </div>
-
-        {/* Global Search Button in Header */}
-        <button
-          id="header-global-search-btn"
-          onClick={() => setShowGlobalSearchModal(true)}
-          className="min-h-[36px] px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl text-xs font-semibold bg-stone-100 dark:bg-stone-800 hover:bg-amber-100/70 dark:hover:bg-amber-950/40 border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-300 hover:text-amber-900 dark:hover:text-amber-200 transition-all flex items-center gap-1.5 shrink-0 active:scale-95 shadow-2xs group cursor-pointer"
-          title="Search German words, grammar rules, exercises (Ctrl+K or /)"
-          aria-label="Search German Content"
-        >
-          <Search className="w-3.5 h-3.5 text-stone-400 group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors shrink-0" />
-          <span className="hidden xl:inline text-stone-500 dark:text-stone-400">Search words, grammar...</span>
-          <span className="xl:hidden hidden sm:inline">Search</span>
-          <span className="sm:hidden text-xs">Search</span>
-          <kbd className="hidden sm:inline-block px-1.5 py-0.2 rounded text-[10px] font-mono bg-stone-200 dark:bg-stone-700 text-stone-500 dark:text-stone-400 border border-stone-300 dark:border-stone-600">
-            ⌘K
-          </kbd>
-        </button>
-
-        <div className="flex items-center gap-1 sm:gap-2">
-          {/* Audio speed toggle (Normal 1.0x vs Slow 0.8x) */}
-          <button
-            id="speech-speed-toggle-btn"
-            onClick={() => setSpeechSpeed((prev) => (prev > 0.85 ? 0.8 : 0.95))}
-            className={`min-h-[36px] px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1 shrink-0 active:scale-95 ${
-              speechSpeed <= 0.85
-                ? 'bg-amber-100 dark:bg-amber-950/60 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200'
-                : 'bg-stone-50 dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300'
-            }`}
-            title="Toggle tutor speech speed (0.8x for clearer pronunciation)"
-            aria-label="Toggle tutor speech speed"
-          >
-            <span className="hidden sm:inline">
-              {speechSpeed <= 0.85 ? 'Slow (0.8x)' : 'Normal (1.0x)'}
-            </span>
-            <span className="sm:hidden font-mono">
-              {speechSpeed <= 0.85 ? '0.8x' : '1.0x'}
-            </span>
-          </button>
-
-          {/* Hands-free Auto-Mic toggle (Available on all devices) */}
-          <button
-            id="handsfree-mode-toggle-btn"
-            onClick={() => setHandsFreeMode((prev) => !prev)}
-            className={`min-h-[36px] px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1 shrink-0 active:scale-95 ${
-              handsFreeMode
-                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
-                : 'bg-stone-50 dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-400'
-            }`}
-            title="Auto-activate microphone after tutor finishes speaking"
-            aria-label="Toggle hands-free conversation"
-          >
-            <Radio
-              className={`w-3.5 h-3.5 ${
-                handsFreeMode ? 'text-emerald-600 animate-pulse' : ''
-              }`}
-            />
-            <span className="hidden md:inline">Hands-Free {handsFreeMode ? 'ON' : 'OFF'}</span>
-            <span className="md:hidden text-[11px]">{handsFreeMode ? 'Auto' : 'Push'}</span>
-          </button>
-
-          {/* Pronunciation Lab Button */}
-          <button
-            id="open-pronunciation-lab-btn"
-            onClick={() => setShowPronunciationModal(true)}
-            className="min-h-[36px] px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-xs font-medium bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-750 transition-colors flex items-center gap-1 shrink-0 active:scale-95"
-            title="Open German Pronunciation Lab (ch, r, ü, ö, ä)"
-            aria-label="Open Pronunciation Lab"
-          >
-            <span className="font-bold text-amber-700 dark:text-amber-400">Ä/Ü</span>
-            <span className="hidden sm:inline">Phonetics</span>
-          </button>
-
-          {/* Streak & Milestones Quick Badge */}
-          <button
-            id="header-milestones-btn"
-            onClick={() => {
-              setActiveActivity('dashboard');
-              setTimeout(() => {
-                document.getElementById('milestones-progress-section')?.scrollIntoView({ behavior: 'smooth' });
-              }, 120);
-            }}
-            className="min-h-[36px] px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl text-xs font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-800/60 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors flex items-center gap-1.5 shadow-2xs shrink-0 active:scale-95"
-            title="View your learning milestones and streak progress"
-            aria-label="View Milestones and Streak"
-          >
-            <Flame className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-            <span>{milestoneStats.currentStreakDays}d Streak</span>
-            <span className="hidden sm:inline text-amber-700/80 dark:text-amber-400/80 font-normal">
-              • {milestoneStats.unlockedMilestonesCount}/{milestoneStats.totalMilestonesCount}
-            </span>
-          </button>
-
-          {/* End Session Review Button */}
-          <button
-            id="open-session-recap-btn"
-            onClick={() => fetchSessionSummary()}
-            className="min-h-[36px] px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl text-xs font-semibold bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 hover:bg-stone-800 dark:hover:bg-stone-200 transition-colors flex items-center gap-1.5 shadow-xs shrink-0 active:scale-95"
-            title="End session and view written review"
-            aria-label="End session and review"
-          >
-            <Award className="w-3.5 h-3.5 text-amber-400 dark:text-amber-600 shrink-0" />
-            <span className="hidden sm:inline">End Session &amp; Recap</span>
-            <span className="sm:hidden">Recap</span>
-          </button>
-        </div>
+        <LevelSelector currentLevel={currentLevel} onSelectLevel={handleLevelChange} disabled={isProcessing} />
+        <button aria-label="Search lessons and vocabulary" title="Search" onClick={() => setShowGlobalSearchModal(true)} className="w-11 h-11 flex items-center justify-center rounded-xl border border-stone-200 dark:border-stone-700 shrink-0"><Search className="w-5 h-5"/></button>
+        <button aria-label={mobileMenuOpen ? 'Close menu' : 'Open all learning sections'} aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen(v => !v)} className="lg:hidden w-11 h-11 flex items-center justify-center rounded-xl border border-stone-200 dark:border-stone-700 shrink-0">{mobileMenuOpen ? <X className="w-5 h-5"/> : <Menu className="w-5 h-5"/>}</button>
       </header>
-
-      {/* Activity Navigation Bar */}
-      <nav
-        id="activity-navigation-bar"
-        className="shrink-0 bg-stone-50 dark:bg-stone-900/90 border-b border-stone-200 dark:border-stone-800 px-3 sm:px-6 py-1.5 flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar shadow-2xs"
-        aria-label="Learning Modules"
-      >
-        {[
-          { id: 'daily-adaptive', label: 'Daily Adaptive Practice', deLabel: 'Tagestraining', icon: Award },
-          { id: 'dashboard', label: 'Home', deLabel: 'Startseite', icon: Home },
-          { id: 'curriculum', label: 'Curriculum', deLabel: 'Lehrplan', icon: Compass },
-          { id: 'vocabulary', label: 'Vocabulary', deLabel: 'Wortschatz', icon: BookOpen },
-          { id: 'grammar', label: 'Grammar', deLabel: 'Grammatik', icon: Sliders },
-          { id: 'reading', label: 'Reading', deLabel: 'Lesen', icon: FileText },
-          { id: 'writing', label: 'Writing', deLabel: 'Schreiben', icon: PenTool },
-          { id: 'listening', label: 'Listening', deLabel: 'Hören', icon: Headphones },
-          { id: 'dialogue', label: 'Conversation', deLabel: 'Sprechen', icon: MessageSquare },
-          { id: 'exercises', label: 'Exercises', deLabel: 'Übungen', icon: CheckCircle2 },
-          {
-            id: 'revision',
-            label: 'Weak Points',
-            deLabel: 'Wiederholung',
-            icon: RotateCcw,
-            badge: unmasteredMistakesCount,
-          },
-          { id: 'test', label: 'Level Test', deLabel: 'Einstufung', icon: Award },
-        ].map((act) => {
-          const Icon = act.icon;
-          const isActive = activeActivity === act.id;
-          return (
-            <button
-              key={act.id}
-              id={`activity-tab-${act.id}`}
-              onClick={() => {
-                speechService.cancelSpeech();
-                setActiveActivity(act.id as ActivityType);
-              }}
-              className={`min-h-[34px] px-2.5 sm:px-3 py-1 rounded-xl text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition-all shrink-0 active:scale-95 ${
-                isActive
-                  ? 'bg-amber-700 text-white shadow-xs'
-                  : 'text-stone-600 dark:text-stone-400 hover:bg-stone-200/70 dark:hover:bg-stone-800 hover:text-stone-900 dark:hover:text-stone-100'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{act.deLabel}</span>
-              <span className="hidden md:inline text-[11px] opacity-85">({act.label})</span>
-              {act.badge !== undefined && act.badge > 0 && (
-                <span
-                  className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                    isActive
-                      ? 'bg-white text-amber-800'
-                      : 'bg-rose-500 text-white dark:bg-rose-600'
-                  }`}
-                  title={`${act.badge} active weak point${act.badge > 1 ? 's' : ''} to practice`}
-                >
-                  {act.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      <nav aria-label="Primary navigation" className="hidden lg:flex shrink-0 flex-wrap items-center justify-center gap-1.5 bg-stone-50 dark:bg-stone-900 border-b border-stone-200 dark:border-stone-800 p-2">
+        {learningNav.map(({id,label,icon:Icon}) => <button key={id} onClick={() => navigate(id)} aria-current={activeActivity===id?'page':undefined} className={`min-h-11 px-3 rounded-xl flex items-center gap-2 text-sm font-semibold ${activeActivity===id?'bg-amber-700 text-white':'hover:bg-stone-200 dark:hover:bg-stone-800'}`}><Icon className="w-4 h-4"/>{label}</button>)}
       </nav>
-
+      {mobileMenuOpen && <nav aria-label="All learning sections" className="lg:hidden absolute top-[61px] left-0 right-0 z-40 max-h-[min(75dvh,650px)] overflow-y-auto bg-white dark:bg-stone-900 border-b border-stone-200 dark:border-stone-700 shadow-xl p-3 grid grid-cols-2 gap-2">
+        {learningNav.map(({id,label,icon:Icon}) => <button key={id} onClick={() => navigate(id)} aria-current={activeActivity===id?'page':undefined} className={`min-h-12 text-left rounded-xl px-3 flex items-center gap-2 text-sm font-medium ${activeActivity===id?'bg-amber-700 text-white':'bg-stone-100 dark:bg-stone-800'}`}><Icon className="w-4 h-4 shrink-0"/><span className="break-words">{label}</span></button>)}
+        <div className="col-span-2 border-t border-stone-200 dark:border-stone-700 pt-2 flex gap-2">
+          <button onClick={() => { setShowPronunciationModal(true);setMobileMenuOpen(false); }} className="min-h-11 flex-1 rounded-xl bg-stone-100 dark:bg-stone-800">Pronunciation lab</button>
+          <button onClick={() => { navigate('dialogue');fetchSessionSummary(); }} className="min-h-11 flex-1 rounded-xl bg-stone-100 dark:bg-stone-800">Session recap</button>
+        </div>
+      </nav>}
+      <nav aria-label="Mobile quick navigation" className="lg:hidden shrink-0 order-last grid grid-cols-5 border-t border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 pb-safe z-30">
+        {([{id:'dashboard',label:'Home',icon:Home},{id:'curriculum',label:'Learn',icon:BookOpen},{id:'daily-adaptive',label:'Practice',icon:Award},{id:'vocabulary',label:'Words',icon:Languages},{id:'dialogue',label:'Speak',icon:Mic}] as const).map(({id,label,icon:Icon})=><button key={id} onClick={()=>navigate(id)} aria-current={activeActivity===id?'page':undefined} className={`min-h-14 flex flex-col items-center justify-center gap-1 text-[11px] font-semibold ${activeActivity===id?'text-amber-700 dark:text-amber-400':'text-stone-600 dark:text-stone-300'}`}><Icon className="w-5 h-5"/><span>{label}</span></button>)}
+      </nav>
       {/* Main Content Area based on Active Activity */}
       {activeActivity === 'daily-adaptive' && <div className="flex-1 overflow-y-auto"><DailyAdaptiveView key={currentLevel} level={currentLevel}/></div>}
       {activeActivity === 'dashboard' && (
