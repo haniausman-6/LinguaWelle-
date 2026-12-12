@@ -119,7 +119,33 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-      <button onClick={() => onNavigateActivity('daily-adaptive')} className="w-full text-left rounded-2xl bg-amber-700 text-white p-5 font-semibold">Daily Adaptive Practice · Tagestraining <span className="block text-sm font-normal">Your personalized daily German exam →</span></button>
+
+      <section aria-label="Getting started" className="rounded-3xl bg-gradient-to-br from-amber-900 via-stone-900 to-stone-950 text-white p-5 sm:p-8 space-y-4">
+        <p className="text-amber-200 text-xs font-bold uppercase tracking-wide">Welcome to LinguaWelle · German A1–B2</p>
+        <h1 className="text-3xl sm:text-4xl font-extrabold leading-tight">Your German learning journey starts here.</h1>
+        <p className="text-stone-200 max-w-2xl leading-relaxed">Learn German step by step with clear grammar lessons, vocabulary, speaking and personalized practice. Choose an activity below to begin.</p>
+        <div className="flex flex-col sm:flex-row gap-3">
+          <button onClick={() => onNavigateActivity('curriculum')} className="min-h-12 rounded-xl bg-amber-600 hover:bg-amber-500 px-5 font-bold flex items-center justify-center gap-2">Start Learning <ArrowRight className="w-4 h-4"/></button>
+          <button onClick={() => onNavigateActivity('daily-adaptive')} className="min-h-12 rounded-xl bg-white text-stone-900 hover:bg-stone-100 px-5 font-bold">Take a Practice Test</button>
+          <button onClick={() => onNavigateActivity('revision')} className="min-h-12 rounded-xl border border-stone-500 hover:bg-white/10 px-5 font-semibold">Continue Learning</button>
+        </div>
+        <p className="text-xs text-stone-300">New here? Start with Learning Path. Already studying? Continue with your saved progress.</p>
+      </section>
+      <section aria-label="Explore learning areas" className="space-y-3">
+        <div><h2 className="text-xl font-bold">What would you like to practise?</h2><p className="text-sm text-stone-600 dark:text-stone-400">Every section includes activities matched to your selected level.</p></div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {[
+            {id:'vocabulary',title:'Vocabulary',help:'Learn and revise words',icon:BookOpen},
+            {id:'grammar',title:'Grammar',help:'Understand the rules',icon:Sliders},
+            {id:'exercises',title:'Practice',help:'Interactive exercises',icon:CheckCircle2},
+            {id:'test',title:'Tests',help:'Check your level',icon:Award},
+            {id:'dialogue',title:'Speaking',help:'Talk with your tutor',icon:MessageSquare},
+            {id:'writing',title:'Writing',help:'Write and get feedback',icon:PenTool},
+            {id:'reading',title:'Reading',help:'Build comprehension',icon:FileText},
+            {id:'listening',title:'Listening',help:'Listen and answer',icon:Headphones},
+          ].map(a => { const Icon=a.icon;return <button key={a.id} onClick={()=>onNavigateActivity(a.id)} className="min-h-28 rounded-2xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 p-4 text-left hover:border-amber-500 focus-visible:ring-2 focus-visible:ring-amber-500 flex flex-col gap-2"><Icon className="w-5 h-5 text-amber-600"/><strong className="text-sm">{a.title}</strong><span className="text-xs text-stone-600 dark:text-stone-400">{a.help}</span></button>})}
+        </div>
+      </section>
       {/* 1. Header: Welcome, Level Badge & Quick Switcher */}
       <div className="bg-gradient-to-br from-stone-900 via-stone-850 to-stone-900 text-stone-100 rounded-3xl p-6 sm:p-8 shadow-sm border border-stone-800 relative overflow-hidden">
         <div className="absolute top-0 right-0 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
