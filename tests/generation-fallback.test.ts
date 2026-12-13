@@ -29,6 +29,14 @@ test('failed AI generations return an error so the client can choose relevant ba
       assert.equal(Array.isArray(body), false, 'an unrelated exercise must not pass as a generated test');
       assert.equal(body.score, undefined);
     }
+    const revisionResponse = await fetch(`${origin}/api/revision/generate-exercise`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mistake: { id: 'revision-kon', level: 'B1', concept: 'Konjunktiv II', userMistake: 'hatte', correction: 'hätte', explanationEnglish: 'A polite request uses hätte.', weaknessKey: 'grammar_konjunktiv_ii' } }),
+    });
+    assert.equal(revisionResponse.ok, false);
+    const revisionBody = await revisionResponse.json();
+    assert.equal(revisionBody.question, undefined, 'a missing tutor must not return an unrelated successful revision drill');
+    assert.ok(typeof revisionBody.error === 'string');
     const fallback = buildDailyPractice({ level: 'B1', topics: ['Passiv'], count: 6, extra: true, seed: 'topic-specific-fallback' });
     const choice = fallback.questions.find(question => question.format === 'choice' && question.options.includes(question.answer));
     assert.ok(choice, 'the client still has a usable multiple-choice fallback');

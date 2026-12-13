@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   RotateCcw,
   Sparkles,
@@ -36,6 +36,8 @@ import { mistakeStorage } from '../services/mistakeStorage.ts';
 import {
   fetchTargetedRevisionExercise,
   fetchTargetedWeaknessExercise,
+  canCreditRevision,
+  revisionAnswerMatches,
 } from '../services/revisionService.ts';
 
 interface TargetedRevisionViewProps {
@@ -98,6 +100,10 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
   const [queueIndex, setQueueIndex] = useState(0);
 
   const [currentExercise, setCurrentExercise] = useState<TargetedRevisionExercise | null>(null);
+  const [orderTokens, setOrderTokens] = useState<number[]>([]);
+  const previousQuestionKeys = useRef<string[]>([]);
+  const creditedQuestionKeys = useRef<string[]>([]);
+  const requestVersion = useRef(0);
   const [isLoadingExercise, setIsLoadingExercise] = useState(false);
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
   const [isAnswerChecked, setIsAnswerChecked] = useState(false);
@@ -123,6 +129,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
   }, []);
 
   useEffect(() => {
+    requestVersion.current += 1;
     setLevelFilter(currentLevel);
     setIsPracticing(false);
     setCurrentExercise(null);
@@ -151,6 +158,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
 
   // Practice Handler: Launch a specific underlying weakness drill
   const handlePracticeWeakness = async (weakness: UnderlyingLearningWeakness, newSession = true) => {
+    const request = ++requestVersion.current;
     setPracticeMode('weakness');
     setActiveWeaknessTarget(weakness);
     setPracticeQueue([]);
@@ -165,17 +173,20 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
     setCurrentExercise(null);
     setExerciseError(null);
     setSelectedOption(null);
+    setOrderTokens([]);
     setIsAnswerChecked(false);
     setIsOptionCorrect(null);
 
     try {
-      const exercise = await fetchTargetedWeaknessExercise(weakness);
+      const exercise = await fetchTargetedWeaknessExercise(weakness, [...previousQuestionKeys.current, ...(weakness.revisionQuestionKeys || [])]);
+      if (request !== requestVersion.current) return;
+      if (exercise.questionKey) previousQuestionKeys.current.push(exercise.questionKey);
       setCurrentExercise(exercise);
     } catch (e) {
       console.error('Error generating weakness exercise:', e);
-      setExerciseError('We could not prepare this exercise. Try again or return to your saved mistakes.');
+      if (request === requestVersion.current) setExerciseError(e instanceof Error ? e.message : 'We could not prepare this exercise. Try again or return to your saved mistakes.');
     } finally {
-      setIsLoadingExercise(false);
+      if (request === requestVersion.current) setIsLoadingExercise(false);
     }
   };
 
@@ -205,22 +216,26 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
   };
 
   const loadExerciseForMistake = async (mistake: TrackedMistake) => {
+    const request = ++requestVersion.current;
     setIsLoadingExercise(true);
     setCurrentExercise(null);
     setExerciseError(null);
     setSelectedOption(null);
+    setOrderTokens([]);
     setIsAnswerChecked(false);
     setIsOptionCorrect(null);
     setJustMasteredWeakness(false);
 
     try {
-      const exercise = await fetchTargetedRevisionExercise(mistake);
+      const exercise = await fetchTargetedRevisionExercise(mistake, [...previousQuestionKeys.current, ...(mistake.revisionQuestionKeys || [])]);
+      if (request !== requestVersion.current) return;
+      if (exercise.questionKey) previousQuestionKeys.current.push(exercise.questionKey);
       setCurrentExercise(exercise);
     } catch (e) {
       console.error('Error loading targeted revision exercise:', e);
-      setExerciseError('We could not prepare this exercise. Your saved mistake is still available. Please try again.');
+      if (request === requestVersion.current) setExerciseError(e instanceof Error ? e.message : 'We could not prepare this exercise. Your saved mistake is still available. Please try again.');
     } finally {
-      setIsLoadingExercise(false);
+      if (request === requestVersion.current) setIsLoadingExercise(false);
     }
   };
 
@@ -229,19 +244,29 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
     setSelectedOption(option);
   };
 
+  const selectOrderTokens = (indices: number[]) => {
+    if (!currentExercise || isAnswerChecked) return;
+    setOrderTokens(indices);
+    setSelectedOption(indices.map(index => currentExercise.options?.[index] || '').join(' '));
+  };
+
   const handleCheckAnswer = () => {
     if (!currentExercise || !selectedOption || isAnswerChecked) return;
 
-    const isCorrect = selectedOption.trim().toLowerCase() === currentExercise.correctAnswer.trim().toLowerCase();
+    if (currentExercise.answerFormat === 'order' && orderTokens.length !== currentExercise.options?.length) return;
+    const isCorrect = revisionAnswerMatches(currentExercise, selectedOption);
     setIsAnswerChecked(true);
     setIsOptionCorrect(isCorrect);
 
     if (practiceMode === 'weakness' && activeWeaknessTarget) {
-      const updated = mistakeStorage.recordWeaknessRevisionAttempt(
+      const eligible = canCreditRevision(currentExercise, activeWeaknessTarget, creditedQuestionKeys.current);
+      const updated = eligible ? mistakeStorage.recordWeaknessRevisionAttempt(
         activeWeaknessTarget.key,
         isCorrect,
-        activeWeaknessTarget.level
-      );
+        activeWeaknessTarget.level,
+        currentExercise.questionKey
+      ) : null;
+      if (eligible && currentExercise.questionKey) creditedQuestionKeys.current.push(currentExercise.questionKey);
       if (updated) {
         setActiveWeaknessTarget({ ...updated });
         if (isCorrect && updated.consecutiveCorrect >= 3) {
@@ -255,7 +280,9 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
     } else {
       const currentMistake = practiceQueue[queueIndex];
       if (currentMistake) {
-        const updated = mistakeStorage.recordRevisionAttempt(currentMistake.id, isCorrect);
+        const eligible = canCreditRevision(currentExercise, { key: currentMistake.weaknessKey || '', level: currentMistake.level }, creditedQuestionKeys.current);
+        const updated = eligible ? mistakeStorage.recordRevisionAttempt(currentMistake.id, isCorrect, currentExercise.questionKey) : null;
+        if (eligible && currentExercise.questionKey) creditedQuestionKeys.current.push(currentExercise.questionKey);
         if (updated && isCorrect && updated.consecutiveCorrect >= 3) {
           setJustMasteredWeakness(true);
         }
@@ -302,6 +329,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
   };
 
   const handleExitPractice = () => {
+    requestVersion.current += 1;
     setIsPracticing(false);
     setCurrentExercise(null);
     setIsSessionFinished(false);
@@ -387,7 +415,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
                   Targeted Revision Drill Completed!
                 </h3>
                 <p className="text-sm text-stone-600 dark:text-stone-400 mt-1">
-                  You scored {sessionResults.filter((r) => r.isCorrect).length} out of {sessionResults.length} on your diagnosed underlying weaknesses.
+                  You scored {sessionResults.filter((r) => r.isCorrect).length} out of {sessionResults.length} in this revision session.
                 </p>
               </div>
 
@@ -499,6 +527,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
                 </div>
               ) : currentExercise ? (
                 <div className="space-y-5">
+                  {currentExercise.masteryEligible !== true && <p className="lw-alert" role="status">This generated review is extra practice. It does not change mastery for a specific grammar topic.</p>}
                   {/* Instructions & Question */}
                   <div className="space-y-2">
                     <div className="flex items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400">
@@ -513,10 +542,20 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
                   </div>
 
                   {/* Options */}
-                  <div className="space-y-2.5">
+                  {currentExercise.answerFormat === 'order' ? <div className="space-y-3">
+                    <p className="text-xs text-stone-500">{orderTokens.length} of {currentExercise.options?.length || 0} blocks placed</p>
+                    <div className="flex flex-wrap gap-2 min-h-16 rounded-xl border border-amber-300 bg-amber-50 p-3" role="group" aria-label="Your German sentence">
+                      {!orderTokens.length && <span className="text-sm text-stone-500">Tap the blocks below to build your sentence.</span>}
+                      {orderTokens.map((token, index) => <button type="button" key={`${token}-${index}`} className="lw-button-secondary" disabled={isAnswerChecked} aria-label={`Remove ${currentExercise.options?.[token]} from your sentence`} onClick={() => selectOrderTokens(orderTokens.filter((_, position) => position !== index))}>{currentExercise.options?.[token]}</button>)}
+                    </div>
+                    <div className="flex flex-wrap gap-2" role="group" aria-label="Available sentence blocks">
+                      {(currentExercise.options || []).map((token, index) => <button type="button" key={index} className="lw-button-secondary" disabled={isAnswerChecked || orderTokens.includes(index)} onClick={() => selectOrderTokens([...orderTokens, index])}>{token}</button>)}
+                    </div>
+                    {isAnswerChecked && <p className="text-sm text-emerald-800"><strong>Correct sentence:</strong> <span lang="de">{currentExercise.correctAnswer}</span></p>}
+                  </div> : <div className="space-y-2.5">
                     {(currentExercise.options || []).map((opt, idx) => {
                       const isSelected = selectedOption === opt;
-                      const isTheCorrect = opt.trim().toLowerCase() === currentExercise.correctAnswer.trim().toLowerCase();
+                      const isTheCorrect = revisionAnswerMatches(currentExercise, opt);
 
                       let btnStyle =
                         'bg-white dark:bg-stone-850 hover:bg-stone-50 dark:hover:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-800 dark:text-stone-200';
@@ -551,7 +590,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
                         </button>
                       );
                     })}
-                  </div>
+                  </div>}
 
                   {/* Result & 100% English Explanation */}
                   {isAnswerChecked && (
@@ -605,7 +644,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
                     {!isAnswerChecked ? (
                       <button
                         onClick={handleCheckAnswer}
-                        disabled={!selectedOption}
+                        disabled={!selectedOption || (currentExercise.answerFormat === 'order' && orderTokens.length !== currentExercise.options?.length)}
                         className="px-5 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-bold shadow-xs transition-all ml-auto"
                       >
                         Check Answer

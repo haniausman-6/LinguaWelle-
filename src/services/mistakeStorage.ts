@@ -7,11 +7,41 @@ import {
   WeaknessStatus,
 } from '../types.ts';
 import { weaknessAnalysisService } from './weaknessAnalysisService.ts';
+import { readDailyHistory, type DailySession } from './dailyAdaptiveService.ts';
 import { REVISION_EXAMPLES, isUnattemptedExampleMistake } from '../data/revisionExamples.ts';
 export { isUnattemptedExampleMistake };
 
 const STORAGE_KEY = 'deutsch_tracked_mistakes_v2';
 const WEAKNESSES_STORAGE_KEY = 'deutsch_learning_weaknesses_v2';
+const REVISION_CREDIT_KEY = 'deutsch_revision_credit_v3';
+const sameSavedAnswer = (left: string, right: string) => left.normalize('NFC').trim().replace(/\s+/g, ' ') === right.normalize('NFC').trim().replace(/\s+/g, ' ');
+const equivalentDiagnosis = (previous: string | undefined, current: string) => previous === current || ({
+  tenses_perfekt_auxiliary_selection: ['grammar_perfekt'],
+  verb_position_v2_main_clause: ['grammar_verbposition'],
+  adjective_endings_declension: ['grammar_adjektivdeklination', 'grammar_adjektivendungen'],
+  article_selection_gender_assignment: ['grammar_artikel'],
+  separable_verbs_prefix_position: ['grammar_trennbare_verben'],
+} as Record<string, string[]>)[previous || '']?.includes(current) === true;
+const evidenceVersion = (mistake: TrackedMistake) => JSON.stringify([mistake.id, mistake.timestamp, mistake.timesIncorrect, mistake.concept, mistake.userMistake, mistake.correction, mistake.sourceContext]);
+interface RevisionCredit {
+  basis: string;
+  consecutiveCorrect: number;
+  totalIncorrect: number;
+  lastPracticedAt: string;
+  questionKeys: string[];
+}
+
+interface EvidenceEntry {
+  raw: TrackedMistake;
+  evidence: TrackedMistake;
+  diagnosis: ReturnType<typeof weaknessAnalysisService.diagnoseMistake>;
+}
+interface MistakeReadSnapshot {
+  entries: EvidenceEntry[];
+  credits: Record<string, RevisionCredit>;
+  groupBasis: Map<string, string>;
+}
+
 
 export class MistakeStorageService {
   private static instance: MistakeStorageService;
@@ -30,49 +60,11 @@ export class MistakeStorageService {
   private ensureInitialized(): void {
     if (typeof window === 'undefined') return;
     try {
-      const existing = localStorage.getItem(STORAGE_KEY);
-      let mistakes: TrackedMistake[] = [];
-
-      if (!existing) {
-        // A new learner has not made any mistakes yet. Examples live in revisionExamples.ts.
-        localStorage.setItem(STORAGE_KEY, '[]');
-      } else {
-        const parsed = JSON.parse(existing);
-        if (!Array.isArray(parsed)) return;
-        mistakes = parsed as TrackedMistake[];
-        let updated = false;
-        mistakes.forEach((m) => {
-          if (!m.weaknessKey || !m.weaknessTitle) {
-            const diag = weaknessAnalysisService.diagnoseMistake({
-              concept: m.concept,
-              userMistake: m.userMistake,
-              correction: m.correction,
-              explanationEnglish: m.explanationEnglish,
-              level: m.level,
-              sourceContext: m.sourceContext,
-              category: m.category,
-            });
-            m.weaknessKey = diag.key;
-            m.weaknessTitle = diag.title;
-            m.weaknessProblemArea = diag.problemArea;
-            m.weaknessPatternExplanation = diag.patternExplanationEnglish;
-            m.weaknessStatus =
-              m.timesIncorrect >= 2
-                ? 'recurring_weakness'
-                : m.masteryStatus === 'mastered'
-                ? 'mastered'
-                : 'accidental';
-            updated = true;
-          }
-        });
-        if (updated) {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(mistakes));
-        }
-      }
-
-      this.rebuildWeaknessesFromMistakes();
-    } catch (e) {
-      console.warn('LocalStorage error initializing mistake storage:', e);
+      if (!localStorage.getItem(STORAGE_KEY)) localStorage.setItem(STORAGE_KEY, '[]');
+      // Legacy diagnosis fields are normalized on copies when read. Opening the
+      // website must not rewrite a learner's original evidence or counters.
+    } catch (error) {
+      console.warn('LocalStorage error initializing mistake storage:', error);
     }
   }
 
@@ -99,11 +91,79 @@ export class MistakeStorageService {
     }
   }
 
-  /** Actual attempts only. Keep the original raw records intact for existing users. */
-  public getLearnerMistakes(): TrackedMistake[] {
+  private readRevisionCredit(): Record<string, RevisionCredit> {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(REVISION_CREDIT_KEY) || '{}');
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch { return {}; }
+  }
+
+  private recoverDailyEvidence(mistake: TrackedMistake, history: DailySession[]): TrackedMistake {
+    if (!mistake.sourceContext || !['A1', 'A2', 'B1', 'B2'].includes(mistake.level)) return { ...mistake };
+    const candidates = history.flatMap(session => session.questions.flatMap((question, index) => {
+      const answer = session.answers[index];
+      return question.prompt === mistake.sourceContext && answer?.correct === false
+        && sameSavedAnswer(answer.answer, mistake.userMistake) && !sameSavedAnswer(answer.answer, question.answer)
+        ? [{ topic: question.topic, answer: answer.answer, correction: question.answer, explanation: question.explanation }] : [];
+    }));
+    if (!candidates.length || new Set(candidates.map(candidate => JSON.stringify([candidate.topic, candidate.answer, candidate.correction]))).size !== 1) return { ...mistake };
+    const evidence = candidates[0];
+    return { ...mistake, concept: evidence.topic, sourceTopic: evidence.topic, userMistake: evidence.answer,
+      correction: evidence.correction, explanationEnglish: evidence.explanation };
+  }
+
+  private readSnapshot(): MistakeReadSnapshot {
+    const histories = new Map<CEFRLevel, DailySession[]>();
+    const grouped = new Map<string, string[]>();
+    const entries = this.rawLearnerMistakes().map(raw => {
+      if (!histories.has(raw.level)) histories.set(raw.level, readDailyHistory(raw.level));
+      const evidence = this.recoverDailyEvidence(raw, histories.get(raw.level)!);
+      const diagnosis = weaknessAnalysisService.diagnoseMistake(evidence);
+      const group = `${raw.level}:${diagnosis.key}`;
+      grouped.set(group, [...(grouped.get(group) || []), evidenceVersion(raw)]);
+      return { raw, evidence, diagnosis };
+    });
+    return { entries, credits: this.readRevisionCredit(), groupBasis: new Map([...grouped].map(([key, versions]) => [key, versions.sort().join('|')])) };
+  }
+
+  private normalizeMistake(entry: EvidenceEntry, snapshot: MistakeReadSnapshot): TrackedMistake {
+    const { raw, evidence, diagnosis } = entry;
+    const ambiguous = sameSavedAnswer(evidence.userMistake, evidence.correction) || diagnosis.key.startsWith('general_');
+    const diagnosisChanged = !equivalentDiagnosis(raw.weaknessKey, diagnosis.key) || raw.concept !== evidence.concept
+      || raw.correction !== evidence.correction || ambiguous;
+    const credit = snapshot.credits[`mistake:${raw.id}:${diagnosis.key}`];
+    const individualCredit = credit?.basis === evidenceVersion(raw) ? credit : undefined;
+    const groupCredit = snapshot.credits[`weakness:${raw.level}:${diagnosis.key}`];
+    const validGroupCredit = groupCredit?.basis === snapshot.groupBasis.get(`${raw.level}:${diagnosis.key}`) ? groupCredit : undefined;
+    const currentCredit = validGroupCredit && (!individualCredit || validGroupCredit.lastPracticedAt >= individualCredit.lastPracticedAt) ? validGroupCredit : individualCredit;
+    const consecutiveCorrect = ambiguous ? 0 : currentCredit ? currentCredit.consecutiveCorrect : diagnosisChanged ? 0 : (raw.consecutiveCorrect || 0);
+    const timesIncorrect = (raw.timesIncorrect || 1) + (credit?.totalIncorrect || 0);
+    return { ...evidence, sourceTopic: diagnosis.sourceTopic, diagnosisChanged,
+      weaknessKey: diagnosis.key, weaknessTitle: diagnosis.title, weaknessProblemArea: diagnosis.problemArea,
+      weaknessPatternExplanation: diagnosis.patternExplanationEnglish,
+      consecutiveCorrect, timesIncorrect,
+      masteryStatus: consecutiveCorrect >= 3 ? 'mastered' : consecutiveCorrect > 0 ? 'learning' : 'struggling',
+      weaknessStatus: consecutiveCorrect >= 3 ? 'mastered' : timesIncorrect >= 2 ? 'recurring_weakness' : 'accidental',
+      lastReviewedAt: currentCredit?.lastPracticedAt || (diagnosisChanged ? undefined : raw.lastReviewedAt),
+      revisionQuestionKeys: [...new Set([...(credit?.questionKeys || []), ...(groupCredit?.questionKeys || [])])],
+    };
+  }
+
+  private rawLearnerMistakes(): TrackedMistake[] {
     const weaknesses = this.readStoredWeaknesses();
-    return this.getAllMistakes().filter(mistake => !isUnattemptedExampleMistake(mistake)
-      || weaknesses.some(weakness => weakness.lastPracticedAt && weakness.associatedMistakeIds?.includes(mistake.id)));
+    return this.getAllMistakes().filter(mistake => mistake && typeof mistake.id === 'string'
+      && [mistake.concept, mistake.userMistake, mistake.correction, mistake.explanationEnglish].every(value => typeof value === 'string')
+      && (!isUnattemptedExampleMistake(mistake) || weaknesses.some(weakness => weakness.lastPracticedAt && weakness.associatedMistakeIds?.includes(mistake.id))));
+  }
+
+  private groupEvidenceVersion(key: string, level: CEFRLevel): string {
+    return this.readSnapshot().groupBasis.get(`${level}:${key}`) || '';
+  }
+
+  /** Actual attempts with current diagnoses; underlying legacy records remain unchanged. */
+  public getLearnerMistakes(): TrackedMistake[] {
+    const snapshot = this.readSnapshot();
+    return snapshot.entries.map(entry => this.normalizeMistake(entry, snapshot));
   }
 
   public getExampleMistakes(): TrackedMistake[] {
@@ -126,14 +186,67 @@ export class MistakeStorageService {
 
   public getAllWeaknesses(level?: CEFRLevel): UnderlyingLearningWeakness[] {
     if (typeof window === 'undefined') return [];
-    try {
-      const list = this.readStoredWeaknesses().filter(weakness => !this.isUntouchedExampleWeakness(weakness));
-      if (!level) return list;
-      return list.filter((w) => w.level === level);
-    } catch (e) {
-      console.error('Failed to load weaknesses from storage:', e);
-      return [];
+    const snapshot = this.readSnapshot();
+    const mistakes = snapshot.entries.map(entry => this.normalizeMistake(entry, snapshot)).filter(mistake => !level || mistake.level === level);
+    const rawById = new Map(snapshot.entries.map(entry => [entry.raw.id, entry.raw]));
+    const currentById = new Map(mistakes.map(mistake => [mistake.id, mistake]));
+    const saved = this.readStoredWeaknesses();
+    const credits = snapshot.credits;
+    const grouped = new Map<string, TrackedMistake[]>();
+    for (const mistake of mistakes) {
+      const key = `${mistake.level}:${mistake.weaknessKey}`;
+      grouped.set(key, [...(grouped.get(key) || []), mistake]);
     }
+    return [...grouped.values()].map(records => {
+      records.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+      const first = records[0];
+      const diagnosis = weaknessAnalysisService.diagnoseMistake(first);
+      const key = diagnosis.key;
+      const basis = snapshot.groupBasis.get(`${first.level}:${key}`) || '';
+      const credit = credits[`weakness:${first.level}:${key}`];
+      const currentCredit = credit?.basis === basis ? credit : undefined;
+      const coherent = saved.filter(weakness => weakness.level === first.level && equivalentDiagnosis(weakness.key, key)
+        && weakness.associatedMistakeIds?.length && weakness.associatedMistakeIds.every(id => {
+          const record = currentById.get(id);
+          return record?.weaknessKey === key && !record.diagnosisChanged;
+        }));
+      const lastMistakeAt = first.timestamp;
+      const legacyCandidates = [
+        ...records.filter(record => record.lastReviewedAt && record.lastReviewedAt >= lastMistakeAt).map(record => ({ time: record.lastReviewedAt!, count: record.consecutiveCorrect })),
+        ...coherent.filter(weakness => weakness.lastPracticedAt && weakness.lastPracticedAt >= lastMistakeAt).map(weakness => ({ time: weakness.lastPracticedAt!, count: weakness.consecutiveCorrect })),
+      ].sort((a, b) => b.time.localeCompare(a.time));
+      const ambiguous = key.startsWith('general_');
+      const consecutiveCorrect = ambiguous ? 0 : currentCredit ? currentCredit.consecutiveCorrect : (legacyCandidates[0]?.count || 0);
+      const rawIncorrect = records.reduce((total, record) => total + (rawById.get(record.id)?.timesIncorrect || 1), 0);
+      const trackedRevisionIncorrect = records.reduce((total, record) => total + Math.max(0, record.timesIncorrect - (rawById.get(record.id)?.timesIncorrect || 1)), 0);
+      const timesEncountered = rawIncorrect + Math.max(trackedRevisionIncorrect, credit?.totalIncorrect || 0);
+      const examples: UnderlyingLearningWeakness['examplesFromUser'] = records.map(record => ({ userMistake: record.userMistake, correction: record.correction,
+        context: record.sourceContext, activityType: record.activityType, timestamp: record.timestamp,
+        sourceTopic: record.sourceTopic, concept: record.concept, explanationEnglish: record.explanationEnglish }));
+      // Historical examples are shown only when their own evidence supports this group.
+      for (const weakness of saved) {
+        if (weakness.level !== first.level) continue;
+        for (const example of weakness.examplesFromUser || []) {
+          const concept = example.concept || (coherent.includes(weakness) && weakness.associatedMistakeIds?.length === 1 ? currentById.get(weakness.associatedMistakeIds[0])?.concept : undefined);
+          if (!concept || !example.userMistake || !example.correction) continue;
+          const diagnostic = weaknessAnalysisService.diagnoseMistake({ concept, sourceTopic: example.sourceTopic,
+            userMistake: example.userMistake, correction: example.correction, explanationEnglish: example.explanationEnglish || '',
+            sourceContext: example.context, level: first.level });
+          if (diagnostic.key === key && !examples.some(item => item.userMistake === example.userMistake && item.correction === example.correction && item.context === example.context)) {
+            examples.push({ ...example, concept, sourceTopic: diagnostic.sourceTopic, explanationEnglish: example.explanationEnglish || '' });
+          }
+        }
+      }
+      return { id: `weakness-${key}-${first.level}`, key, sourceTopic: diagnosis.sourceTopic, level: first.level,
+        title: diagnosis.title, problemArea: diagnosis.problemArea, patternExplanationEnglish: diagnosis.patternExplanationEnglish,
+        goldenRuleEnglish: diagnosis.goldenRuleEnglish, timesEncountered, consecutiveCorrect,
+        status: consecutiveCorrect >= 3 ? 'mastered' : timesEncountered >= 2 ? 'recurring_weakness' : 'accidental',
+        drillPriority: consecutiveCorrect >= 3 ? 'completed' : consecutiveCorrect > 0 ? 'medium' : timesEncountered >= 2 ? 'high' : 'medium',
+        lastMistakeAt, lastPracticedAt: ambiguous ? undefined : currentCredit?.lastPracticedAt || legacyCandidates[0]?.time,
+        associatedMistakeIds: records.map(record => record.id), examplesFromUser: examples.slice(0, 6),
+        revisionQuestionKeys: credit?.questionKeys || [],
+      } as UnderlyingLearningWeakness;
+    });
   }
 
   public saveAllWeaknesses(weaknesses: UnderlyingLearningWeakness[]): void {
@@ -141,8 +254,7 @@ export class MistakeStorageService {
     try {
       // Untouched teaching examples from older versions stay stored, but do not count
       // as personal weaknesses. Updating real progress must not delete those records.
-      const exampleRecords = this.readStoredWeaknesses().filter(weakness =>
-        this.isUntouchedExampleWeakness(weakness) && !weaknesses.some(item => item.id === weakness.id));
+      const exampleRecords = this.readStoredWeaknesses().filter(weakness => !weaknesses.some(item => item.id === weakness.id));
       localStorage.setItem(WEAKNESSES_STORAGE_KEY, JSON.stringify([...weaknesses, ...exampleRecords]));
       this.notifySubscribers();
     } catch (e) {
@@ -177,91 +289,6 @@ export class MistakeStorageService {
   }
 
   /**
-   * Rebuild or sync weaknesses from existing mistake records.
-   */
-  private rebuildWeaknessesFromMistakes(): void {
-    const mistakes = this.getLearnerMistakes();
-    const previous = this.readStoredWeaknesses();
-    const map = new Map<string, UnderlyingLearningWeakness>();
-
-    mistakes.forEach((m) => {
-      const key = m.weaknessKey || 'general_grammar_remediation';
-      const mapKey = `${key}_${m.level}`;
-
-      let weakness = map.get(mapKey);
-      if (!weakness) {
-        const diag = weaknessAnalysisService.diagnoseMistake({
-          concept: m.concept,
-          userMistake: m.userMistake,
-          correction: m.correction,
-          explanationEnglish: m.explanationEnglish,
-          level: m.level,
-          sourceContext: m.sourceContext,
-          category: m.category,
-        });
-
-        weakness = {
-          id: `weakness-${key}-${m.level}`,
-          key,
-          problemArea: diag.problemArea,
-          title: diag.title,
-          level: m.level,
-          patternExplanationEnglish: diag.patternExplanationEnglish,
-          goldenRuleEnglish: diag.goldenRuleEnglish,
-          status: 'accidental',
-          timesEncountered: 0,
-          consecutiveCorrect: 0,
-          lastMistakeAt: m.timestamp,
-          associatedMistakeIds: [],
-          examplesFromUser: [],
-          drillPriority: 'medium',
-        };
-        map.set(mapKey, weakness);
-      }
-
-      weakness.timesEncountered += m.timesIncorrect || 1;
-      weakness.associatedMistakeIds.push(m.id);
-      weakness.examplesFromUser.push({
-        userMistake: m.userMistake,
-        correction: m.correction,
-        context: m.sourceContext,
-        activityType: m.activityType,
-        timestamp: m.timestamp,
-      });
-
-      if (m.lastReviewedAt && (!weakness.lastPracticedAt || m.lastReviewedAt > weakness.lastPracticedAt)) {
-        weakness.lastPracticedAt = m.lastReviewedAt;
-      }
-      if (m.timestamp > weakness.lastMistakeAt) {
-        weakness.lastMistakeAt = m.timestamp;
-      }
-
-      // Status determination
-      if (m.consecutiveCorrect >= 3) {
-        weakness.consecutiveCorrect = Math.max(weakness.consecutiveCorrect, m.consecutiveCorrect);
-        weakness.status = 'mastered';
-        weakness.drillPriority = 'completed';
-      } else if (weakness.timesEncountered >= 2 || m.timesIncorrect >= 2) {
-        weakness.status = 'recurring_weakness';
-        weakness.drillPriority = 'high';
-      }
-    });
-
-    // Preserve real revision work that may have been recorded against a weakness directly.
-    for (const weakness of map.values()) {
-      const saved = previous.find(item => item.id === weakness.id);
-      if (saved?.lastPracticedAt && (!weakness.lastPracticedAt || saved.lastPracticedAt >= weakness.lastPracticedAt)
-        && saved.lastPracticedAt >= weakness.lastMistakeAt) {
-        weakness.lastPracticedAt = saved.lastPracticedAt;
-        weakness.consecutiveCorrect = saved.consecutiveCorrect;
-        weakness.status = saved.status;
-        weakness.drillPriority = saved.drillPriority;
-      }
-    }
-    this.saveAllWeaknesses(Array.from(map.values()));
-  }
-
-  /**
    * Record a mistake from any learning activity.
    * Diagnoses the underlying learning weakness, distinguishes between
    * single accidental mistakes vs recurring weaknesses, and manages targeted practice priority.
@@ -275,10 +302,10 @@ export class MistakeStorageService {
     explanationEnglish: string;
     level: CEFRLevel;
     sourceContext?: string;
+    sourceTopic?: string;
   }): TrackedMistake {
     const mistakes = this.getAllMistakes();
     const cleanConcept = data.concept.trim().toLowerCase();
-    const cleanCorrection = data.correction.trim().toLowerCase();
 
     // 1. Diagnose underlying learning weakness
     const diagnosis = weaknessAnalysisService.diagnoseMistake({
@@ -288,15 +315,14 @@ export class MistakeStorageService {
       explanationEnglish: data.explanationEnglish,
       level: data.level,
       sourceContext: data.sourceContext,
+      sourceTopic: data.sourceTopic,
       category: data.category,
     });
 
-    // 2. Check if an existing mistake matches the same concept/correction at this level
+    // Aggregate repeated errors by their source concept, never by a shared answer word.
     const existingIndex = mistakes.findIndex((m) => {
       if (m.level !== data.level || isUnattemptedExampleMistake(m)) return false;
-      const matchConcept = m.concept.trim().toLowerCase() === cleanConcept;
-      const matchCorrection = m.correction.trim().toLowerCase() === cleanCorrection;
-      return matchConcept || matchCorrection;
+      return !!cleanConcept && m.concept.trim().toLowerCase() === cleanConcept;
     });
 
     let result: TrackedMistake;
@@ -306,14 +332,17 @@ export class MistakeStorageService {
       existing.timesIncorrect += 1;
       existing.consecutiveCorrect = 0; // Reset consecutive correct
       existing.masteryStatus = 'struggling';
-      existing.userMistake = data.userMistake || existing.userMistake;
+      // The example is one atomic first-attempt record. A new wrong form must never
+      // inherit the previous sentence's target ending or context.
+      existing.concept = data.concept.trim();
+      existing.activityType = data.activityType;
+      existing.userMistake = data.userMistake.trim();
+      existing.correction = data.correction.trim();
+      existing.explanationEnglish = data.explanationEnglish.trim();
+      existing.sourceContext = data.sourceContext?.trim();
+      existing.sourceTopic = diagnosis.sourceTopic;
+      if (data.category) existing.category = data.category;
       existing.timestamp = new Date().toISOString();
-      if (data.explanationEnglish) {
-        existing.explanationEnglish = data.explanationEnglish;
-      }
-      if (data.sourceContext) {
-        existing.sourceContext = data.sourceContext;
-      }
       existing.weaknessKey = diagnosis.key;
       existing.weaknessTitle = diagnosis.title;
       existing.weaknessProblemArea = diagnosis.problemArea;
@@ -354,6 +383,7 @@ export class MistakeStorageService {
         timesIncorrect: 1,
         masteryStatus: 'struggling',
         sourceContext: data.sourceContext?.trim(),
+        sourceTopic: diagnosis.sourceTopic,
         weaknessKey: diagnosis.key,
         weaknessTitle: diagnosis.title,
         weaknessProblemArea: diagnosis.problemArea,
@@ -378,150 +408,62 @@ export class MistakeStorageService {
     mistake: TrackedMistake,
     diagnosis: ReturnType<typeof weaknessAnalysisService.diagnoseMistake>
   ): void {
-    const weaknesses = this.getAllWeaknesses();
-    const mapKey = `${diagnosis.key}_${mistake.level}`;
-    const existingIdx = weaknesses.findIndex((w) => w.key === diagnosis.key && w.level === mistake.level);
-
-    if (existingIdx >= 0) {
-      const w = weaknesses[existingIdx];
-      w.timesEncountered += 1;
-      w.consecutiveCorrect = 0; // reset streak on new mistake
-      w.lastMistakeAt = new Date().toISOString();
-      if (!w.associatedMistakeIds.includes(mistake.id)) {
-        w.associatedMistakeIds.push(mistake.id);
-      }
-      w.examplesFromUser.unshift({
-        userMistake: mistake.userMistake,
-        correction: mistake.correction,
-        context: mistake.sourceContext,
-        activityType: mistake.activityType,
-        timestamp: mistake.timestamp,
-      });
-      // Keep up to 6 user examples
-      if (w.examplesFromUser.length > 6) {
-        w.examplesFromUser = w.examplesFromUser.slice(0, 6);
-      }
-
-      // Elevate to recurring weakness if encountered 2+ times or repeatedly failed
-      if (w.timesEncountered >= 2 || mistake.timesIncorrect >= 2) {
-        w.status = 'recurring_weakness';
-        w.drillPriority = 'high'; // Prioritize targeted practice
-        mistake.weaknessStatus = 'recurring_weakness';
-      }
-
-      weaknesses[existingIdx] = w;
-    } else {
-      // First occurrence of this weakness
-      const newWeakness: UnderlyingLearningWeakness = {
-        id: `weakness-${diagnosis.key}-${mistake.level}`,
-        key: diagnosis.key,
-        problemArea: diagnosis.problemArea,
-        title: diagnosis.title,
-        level: mistake.level,
-        patternExplanationEnglish: diagnosis.patternExplanationEnglish,
-        goldenRuleEnglish: diagnosis.goldenRuleEnglish,
-        status: mistake.timesIncorrect >= 2 ? 'recurring_weakness' : 'accidental',
-        timesEncountered: 1,
-        consecutiveCorrect: 0,
-        lastMistakeAt: mistake.timestamp,
-        associatedMistakeIds: [mistake.id],
-        examplesFromUser: [
-          {
-            userMistake: mistake.userMistake,
-            correction: mistake.correction,
-            context: mistake.sourceContext,
-            activityType: mistake.activityType,
-            timestamp: mistake.timestamp,
-          },
-        ],
-        drillPriority: mistake.timesIncorrect >= 2 ? 'high' : 'medium',
-      };
-      weaknesses.unshift(newWeakness);
-    }
-
-    this.saveAllWeaknesses(weaknesses);
+    const current = this.getAllWeaknesses(mistake.level).find(weakness => weakness.key === diagnosis.key);
+    if (!current) return;
+    // The derived count already contains the newly recorded error. Do not count it twice.
+    this.saveAllWeaknesses([{ ...current, consecutiveCorrect: 0, lastPracticedAt: undefined,
+      status: current.timesEncountered >= 2 ? 'recurring_weakness' : 'accidental',
+      drillPriority: current.timesEncountered >= 2 ? 'high' : 'medium',
+      sourceTopic: diagnosis.sourceTopic }]);
   }
 
-  /**
-   * Record the outcome of a targeted revision attempt.
-   * If correct:
-   *   - Increments consecutive correct answers.
-   *   - Once 3 consecutive correct is reached: marks as mastered,
-   *     and automatically REDUCES targeted practice frequency.
-   * If incorrect:
-   *   - Resets consecutive correct to 0.
-   *   - Elevates weakness to recurring weakness.
-   *   - Increases targeted practice frequency.
-   */
-  public recordRevisionAttempt(mistakeId: string, isCorrect: boolean): TrackedMistake | null {
-    const mistakes = this.getAllMistakes();
-    const index = mistakes.findIndex((m) => m.id === mistakeId);
-    if (index === -1) return null;
-
-    const mistake = mistakes[index];
-    mistake.lastReviewedAt = new Date().toISOString();
-
-    if (isCorrect) {
-      mistake.consecutiveCorrect += 1;
-      if (mistake.consecutiveCorrect >= 3) {
-        mistake.masteryStatus = 'mastered';
-        mistake.weaknessStatus = 'mastered';
-      } else if (mistake.consecutiveCorrect >= 1) {
-        mistake.masteryStatus = 'learning';
-      }
-    } else {
-      mistake.consecutiveCorrect = 0;
-      mistake.timesIncorrect += 1;
-      mistake.masteryStatus = 'struggling';
-      mistake.weaknessStatus = 'recurring_weakness';
+  private applyRevisionCredit(id: string, basis: string, previousCount: number, isCorrect: boolean, questionKey?: string): boolean {
+    const ledger = this.readRevisionCredit();
+    const previous = ledger[id];
+    if (questionKey && previous?.questionKeys?.includes(questionKey)) return false;
+    const count = previous?.basis === basis ? previous.consecutiveCorrect : previousCount;
+    ledger[id] = { basis, consecutiveCorrect: isCorrect ? count + 1 : 0,
+      totalIncorrect: (previous?.totalIncorrect || 0) + Number(!isCorrect),
+      lastPracticedAt: new Date().toISOString(),
+      questionKeys: questionKey ? [...(previous?.questionKeys || []), questionKey].slice(-100) : previous?.questionKeys || [],
+    };
+    try {
+      localStorage.setItem(REVISION_CREDIT_KEY, JSON.stringify(ledger));
+      return true;
+    } catch (error) {
+      console.warn('Could not save revision progress:', error);
+      return false;
     }
-
-    mistakes[index] = mistake;
-    this.saveAllMistakes(mistakes);
-
-    // Also update associated weakness
-    if (mistake.weaknessKey) {
-      this.recordWeaknessRevisionAttempt(mistake.weaknessKey, isCorrect, mistake.level);
-    }
-
-    return mistake;
   }
 
-  /**
-   * Updates weakness progression directly.
-   */
+  /** Credit only the currently diagnosed skill, keeping the original error record intact. */
+  public recordRevisionAttempt(mistakeId: string, isCorrect: boolean, questionKey?: string): TrackedMistake | null {
+    const raw = this.getAllMistakes().find(mistake => mistake.id === mistakeId);
+    const current = this.getLearnerMistakes().find(mistake => mistake.id === mistakeId);
+    if (!raw || !current?.weaknessKey || current.weaknessKey.startsWith('general_')) return null;
+    const weakness = this.getWeaknessByKey(current.weaknessKey, current.level);
+    if (questionKey && (current.revisionQuestionKeys?.includes(questionKey) || weakness?.revisionQuestionKeys?.includes(questionKey))) return current;
+    const recorded = this.applyRevisionCredit(`mistake:${raw.id}:${current.weaknessKey}`, evidenceVersion(raw), current.consecutiveCorrect, isCorrect, questionKey);
+    if (!recorded) return current;
+    if (weakness) this.applyRevisionCredit(`weakness:${current.level}:${current.weaknessKey}`, this.groupEvidenceVersion(current.weaknessKey, current.level), weakness.consecutiveCorrect, isCorrect, questionKey);
+    this.notifySubscribers();
+    return this.getLearnerMistakes().find(mistake => mistake.id === mistakeId) || null;
+  }
+
+  /** Old or ambiguous diagnostic keys never receive credit from a different drill. */
   public recordWeaknessRevisionAttempt(
     weaknessKey: string,
     isCorrect: boolean,
-    level?: CEFRLevel
+    level?: CEFRLevel,
+    questionKey?: string,
   ): UnderlyingLearningWeakness | null {
-    const weaknesses = this.getAllWeaknesses();
-    const idx = weaknesses.findIndex((w) => w.key === weaknessKey && (!level || w.level === level));
-    if (idx === -1) return null;
-
-    const weakness = weaknesses[idx];
-    weakness.lastPracticedAt = new Date().toISOString();
-
-    if (isCorrect) {
-      weakness.consecutiveCorrect += 1;
-      if (weakness.consecutiveCorrect >= 3) {
-        // Mastered: REDUCE TARGETED PRACTICE
-        weakness.status = 'mastered';
-        weakness.drillPriority = 'completed';
-      } else if (weakness.consecutiveCorrect >= 1) {
-        weakness.drillPriority = 'medium';
-      }
-    } else {
-      // Continued difficulty: increase targeted practice frequency
-      weakness.consecutiveCorrect = 0;
-      weakness.timesEncountered += 1;
-      weakness.status = 'recurring_weakness';
-      weakness.drillPriority = 'high';
-    }
-
-    weaknesses[idx] = weakness;
-    this.saveAllWeaknesses(weaknesses);
-    return weakness;
+    if (weaknessKey.startsWith('general_')) return null;
+    const weakness = this.getWeaknessByKey(weaknessKey, level);
+    if (!weakness) return null;
+    if (questionKey && weakness.revisionQuestionKeys?.includes(questionKey)) return weakness;
+    if (!this.applyRevisionCredit(`weakness:${weakness.level}:${weakness.key}`, this.groupEvidenceVersion(weakness.key, weakness.level), weakness.consecutiveCorrect, isCorrect, questionKey)) return weakness;
+    this.notifySubscribers();
+    return this.getWeaknessByKey(weakness.key, weakness.level) || null;
   }
 
   /**
@@ -606,14 +548,11 @@ export class MistakeStorageService {
   public deleteMistake(id: string): void {
     const mistakes = this.getAllMistakes().filter((m) => m.id !== id);
     this.saveAllMistakes(mistakes);
-    this.rebuildWeaknessesFromMistakes();
   }
 
   public clearMastered(level?: CEFRLevel): void {
-    const mistakes = this.getAllMistakes().filter((m) => {
-      if (level && m.level !== level) return true;
-      return m.masteryStatus !== 'mastered';
-    });
+    const masteredIds = new Set(this.getLearnerMistakes().filter(mistake => (!level || mistake.level === level) && mistake.masteryStatus === 'mastered').map(mistake => mistake.id));
+    const mistakes = this.getAllMistakes().filter(mistake => !masteredIds.has(mistake.id));
     this.saveAllMistakes(mistakes);
 
     const weaknesses = this.getAllWeaknesses().filter((w) => {

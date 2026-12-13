@@ -3,11 +3,11 @@ import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 import { readFileSync } from 'node:fs';
 
-// Temporary release QA frame; remove production emission after the mobile audit.
+// An isolated device frame is emitted for QA previews only, never for production.
 const responsivePreview: Plugin = {
   name: 'responsive-preview',
   generateBundle() {
-    if (process.env.VERCEL_ENV === 'preview' || process.env.VERCEL_ENV === 'production') {
+    if (process.env.VERCEL_ENV === 'preview') {
       this.emitFile({ type: 'asset', fileName: '__qa_responsive.html', source: readFileSync(new URL('./tests/fixtures/responsive-preview.html', import.meta.url), 'utf8') });
     }
   },

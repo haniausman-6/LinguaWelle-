@@ -356,6 +356,8 @@ export type WeaknessStatus = 'accidental' | 'recurring_weakness' | 'mastered';
 export interface UnderlyingLearningWeakness {
   id: string; // e.g. "weakness-preposition_dative_mit-A2"
   key: string; // e.g. "preposition_dative_mit"
+  sourceTopic?: string; // Explicit tested topic, kept separate from inferred labels.
+  revisionQuestionKeys?: string[];
   problemArea: WeaknessProblemArea;
   title: string; // e.g. "Dative after certain prepositions, especially mit"
   level: CEFRLevel;
@@ -371,6 +373,9 @@ export interface UnderlyingLearningWeakness {
     userMistake: string;
     correction: string;
     context?: string;
+    sourceTopic?: string;
+    concept?: string;
+    explanationEnglish?: string;
     activityType: LearningActivitySource;
     timestamp: string;
   }>;
@@ -392,6 +397,9 @@ export interface TrackedMistake {
   timesIncorrect: number; // number of times missed
   masteryStatus: 'struggling' | 'learning' | 'mastered';
   sourceContext?: string; // original exercise context/sentence
+  sourceTopic?: string; // Original topic metadata when supplied by the activity.
+  diagnosisChanged?: boolean; // Read-time overlay; raw historical records stay intact.
+  revisionQuestionKeys?: string[];
   // Underlying learning weakness integration
   weaknessKey?: string;
   weaknessTitle?: string;
@@ -414,6 +422,12 @@ export interface TargetedRevisionExercise {
   explanationEnglish: string; // 100% English explanation reinforcing the rule
   hintEnglish?: string; // Optional English hint
   ruleSummaryEnglish?: string; // Golden rule summary
+  sourceTopic?: string;
+  source?: 'practice-bank' | 'ai';
+  answerFormat?: 'choice' | 'order';
+  acceptedAnswers?: string[];
+  masteryEligible?: boolean;
+  questionKey?: string;
   // Underlying weakness fields
   weaknessKey?: string;
   weaknessTitle?: string;

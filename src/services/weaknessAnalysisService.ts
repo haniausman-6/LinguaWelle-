@@ -1,10 +1,8 @@
-import {
-  CEFRLevel,
-  MistakeCategory,
-  WeaknessProblemArea,
-  TargetedRevisionExercise,
-  LearningActivitySource,
+import type {
+  CEFRLevel, MistakeCategory, WeaknessProblemArea, TargetedRevisionExercise,
 } from '../types.ts';
+import { DAILY_TOPICS, buildDailyPractice, questionKey } from '../data/dailyPracticeBank.ts';
+import { getGrammarLessons, GRAMMAR_PRACTICE_TOPICS } from '../data/grammarLessons.ts';
 
 export interface DiagnosedWeakness {
   key: string;
@@ -13,8 +11,8 @@ export interface DiagnosedWeakness {
   patternExplanationEnglish: string;
   goldenRuleEnglish: string;
   recommendedDrillType: 'multiple-choice' | 'fill-blank' | 'word-order';
+  sourceTopic?: string;
 }
-
 export interface MistakeDiagnosticInput {
   concept: string;
   userMistake: string;
@@ -22,381 +20,152 @@ export interface MistakeDiagnosticInput {
   explanationEnglish: string;
   level: CEFRLevel;
   sourceContext?: string;
+  sourceTopic?: string;
   category?: MistakeCategory;
 }
+export interface RevisionDrillOptions { sourceTopic?: string; previous?: string[] }
+export const sameSavedAnswer = (left: string, right: string) => left.normalize('NFC').trim().replace(/\s+/g, ' ') === right.normalize('NFC').trim().replace(/\s+/g, ' ');
 
-/**
- * Intelligent diagnostic engine that identifies the underlying learning weakness
- * behind user mistakes across all German competencies.
- */
+const TOPICS = [...new Set(Object.values(DAILY_TOPICS).flat())];
+const normalizeTopic = (value: string) => value.normalize('NFC').toLocaleLowerCase('de').trim();
+export const grammarWeaknessKey = (topic: string) => `grammar_${normalizeTopic(topic).replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '_')}`;
+const TOPIC_AREAS: Partial<Record<string, WeaknessProblemArea>> = {
+  'Präsens': 'verb-conjugation', 'Verbposition': 'verb-position', 'Artikel': 'article-selection',
+  'Akkusativ': 'akkusativ-vs-dativ', 'Dativ': 'akkusativ-vs-dativ',
+  'Trennbare Verben': 'separable-verbs', 'Personalpronomen': 'article-selection', 'Plural': 'article-selection',
+  'Perfekt': 'tenses', 'Präteritum': 'tenses', 'Plusquamperfekt': 'tenses',
+  'Konjunktiv I': 'tenses', 'Konjunktiv II': 'tenses',
+  'Wechselpräpositionen': 'prepositions', 'Adjektivendungen': 'adjective-endings',
+  'Adjektivdeklination': 'adjective-endings', 'Partizipialattribute': 'adjective-endings',
+  'weil und dass': 'word-order', 'Nebensätze': 'word-order', 'Fragen': 'word-order',
+  'Relativsätze': 'word-order', 'Erweiterte Relativsätze': 'word-order', 'Temporalsätze': 'word-order',
+  'weil/da/obwohl/trotzdem': 'word-order', 'deshalb/deswegen/sodass': 'word-order',
+};
+
+function explicitTopic(value: string | undefined, level: CEFRLevel): string | undefined {
+  if (!value) return undefined;
+  const normalized = normalizeTopic(value);
+  const lesson = getGrammarLessons(level).find(item => [item.id, item.curriculumId, item.title, item.germanTitle].some(label => label && normalizeTopic(label) === normalized));
+  if (lesson && GRAMMAR_PRACTICE_TOPICS[lesson.id]) return GRAMMAR_PRACTICE_TOPICS[lesson.id];
+  // Longer names first: Passiv mit Modalverben and Konjunktiv II must stay distinct.
+  return [...TOPICS].sort((a, b) => b.length - a.length).find(topic => {
+    const name = normalizeTopic(topic);
+    return normalized === name || normalized.startsWith(`${name}:`) || normalized.startsWith(`${name} –`) || normalized.startsWith(`${name} (`);
+  });
+}
+
+function topicDiagnosis(topic: string, explanation = ''): DiagnosedWeakness {
+  return {
+    key: grammarWeaknessKey(topic), sourceTopic: topic, title: topic,
+    problemArea: TOPIC_AREAS[topic] || 'sentence-structure',
+    patternExplanationEnglish: explanation || `This correction concerns ${topic}. Practise the same structure in a new sentence.`,
+    goldenRuleEnglish: explanation || 'Use the rule in the original correction to check your next answer.',
+    recommendedDrillType: 'multiple-choice',
+  };
+}
+function generalDiagnosis(input: MistakeDiagnosticInput, identical = false): DiagnosedWeakness {
+  return {
+    key: `general_${input.category || 'grammar'}_remediation`,
+    title: identical ? 'Original error unavailable — review the saved example' : 'General review — topic not identified',
+    problemArea: input.category === 'vocabulary' ? 'vocabulary-meaning-usage' : 'sentence-structure',
+    patternExplanationEnglish: identical
+      ? 'The saved answer and correction are identical, so this record cannot reliably identify the original mistake. It does not count as evidence of a specific weakness.'
+      : 'The saved information does not identify a single grammar rule reliably. Review the original answer and explanation before choosing extra practice.',
+    goldenRuleEnglish: 'Use the original correction as context; no specific grammar weakness has been inferred.',
+    recommendedDrillType: 'multiple-choice',
+  };
+}
+
+/** Diagnose the tested rule from explicit metadata, not incidental words in a sentence. */
 export class WeaknessAnalysisService {
   private static instance: WeaknessAnalysisService;
-
   public static getInstance(): WeaknessAnalysisService {
-    if (!WeaknessAnalysisService.instance) {
-      WeaknessAnalysisService.instance = new WeaknessAnalysisService();
-    }
+    if (!WeaknessAnalysisService.instance) WeaknessAnalysisService.instance = new WeaknessAnalysisService();
     return WeaknessAnalysisService.instance;
   }
 
-  /**
-   * Analyzes an individual mistake and maps it to a canonical underlying weakness.
-   */
   public diagnoseMistake(input: MistakeDiagnosticInput): DiagnosedWeakness {
-    const combinedText = `
-      ${input.concept}
-      ${input.userMistake}
-      ${input.correction}
-      ${input.explanationEnglish}
-      ${input.sourceContext || ''}
-      ${input.category || ''}
-    `.toLowerCase();
+    if (!input.userMistake?.trim() || !input.correction?.trim()) return generalDiagnosis(input);
+    if (sameSavedAnswer(input.userMistake, input.correction)) return generalDiagnosis(input, true);
+    const topic = explicitTopic(input.sourceTopic, input.level) || explicitTopic(input.concept, input.level);
+    if (topic) return topicDiagnosis(topic, input.explanationEnglish);
 
-    // 1. SPECIFIC HIGHEST-FREQUENCY PATTERN: Dative after "mit"
-    // e.g. "mit der Hund" -> "mit dem Hund", "mit meine Schwester" -> "mit meiner Schwester"
-    const hasMit = /\bmit\b/i.test(input.userMistake) || /\bmit\b/i.test(input.correction) || /\bmit\b/i.test(input.concept);
-    const mentionsDativeOrPreposition = combinedText.includes('dativ') || combinedText.includes('dative') || combinedText.includes('preposition') || combinedText.includes('präposition');
-    const mentionsCaseOrArticle = combinedText.includes('case') || combinedText.includes('dem') || combinedText.includes('der') || combinedText.includes('meinem') || combinedText.includes('meiner') || combinedText.includes('einem') || combinedText.includes('einer');
+    // Descriptions of the tested rule may identify a topic; context alone never does.
+    const evidence = `${input.concept} ${input.explanationEnglish}`.toLocaleLowerCase('de');
+    const corrected = input.correction.toLocaleLowerCase('de');
+    let inferredTopic: string | undefined;
+    if (/passiv(?:e)? (?:with|mit) modal|modal passive|passive.*modal verb/.test(evidence)) inferredTopic = 'Passiv mit Modalverben';
+    else if (/passivvarianten|passive alternatives/.test(evidence)) inferredTopic = 'Passivvarianten';
+    else if (/\bpassiv(?:e)?\b/.test(evidence)) inferredTopic = 'Passiv';
+    else if (/konjunktiv\s*ii\b|subjunctive\s*(?:ii|2)\b/.test(evidence) || (/polite request|höflich|unreal condition/.test(evidence) && /hätte|hättest|hätten|wäre|wären|würde|würden|könnte|könnten/.test(corrected))) inferredTopic = 'Konjunktiv II';
+    else if (/konjunktiv\s*i\b|indirect speech/.test(evidence)) inferredTopic = 'Konjunktiv I';
+    else if (/plusquamperfekt|past perfect/.test(evidence)) inferredTopic = 'Plusquamperfekt';
+    else if (/präteritum|simple past tense/.test(evidence)) inferredTopic = 'Präteritum';
+    else if (/\bperfekt\b|haben vs\.? sein|auxiliary (?:selection|choice)/.test(evidence)) inferredTopic = 'Perfekt';
+    else if (/genitiv|genitive (?:case|ending)/.test(evidence)) inferredTopic = 'Genitiv';
+    else if (/adjective (?:ending|declension)|adjektivdeklination|adjektivendung/.test(evidence)) inferredTopic = input.level === 'A2' ? 'Adjektivendungen' : 'Adjektivdeklination';
+    else if (/separable verb|trennbare? verben?/.test(evidence)) inferredTopic = 'Trennbare Verben';
+    else if (/two.way preposition|wechselpräposition/.test(evidence)) inferredTopic = 'Wechselpräpositionen';
+    else if (/verb.second|\bv2\b|verb.*position (?:2|two)/.test(evidence)) inferredTopic = 'Verbposition';
+    else if (/subordinate.*verb.*(?:end|final)|verb.final.*subordinate/.test(evidence)) inferredTopic = 'Nebensätze';
+    if (inferredTopic) return topicDiagnosis(inferredTopic, input.explanationEnglish);
 
-    if (hasMit && (mentionsDativeOrPreposition || mentionsCaseOrArticle || combinedText.includes('mit'))) {
-      return {
-        key: 'preposition_dative_mit',
-        problemArea: 'prepositions',
-        title: 'Dative after certain prepositions, especially mit',
-        patternExplanationEnglish:
-          'In German, the preposition "mit" (with) strictly requires the Dative case (Dativ) for any following article, pronoun, or noun. Learners frequently default to the Nominative or Accusative case (e.g., using "der" or "den" instead of "dem", or "die" instead of "der").',
-        goldenRuleEnglish:
-          'Golden Rule: "mit" ALWAYS takes Dative: der/das -> dem; die (fem.) -> der; die (plural) -> den (+ n).',
-        recommendedDrillType: 'multiple-choice',
-      };
+    // A preposition counts only when the changed answer actually concerns case.
+    const caseForms = /^(?:der|die|das|den|dem|des|ein|eine|einen|einem|einer|eines|mein|meine|meinen|meinem|meiner|meines|mir|mich|dir|dich|ihm|ihn)$/i;
+    const mitPhraseChanged = /\bmit\s+\S+/i.test(input.userMistake) && /\bmit\s+\S+/i.test(input.correction)
+      && input.userMistake.match(/\bmit\s+(\S+)/i)?.[1] !== input.correction.match(/\bmit\s+(\S+)/i)?.[1];
+    const caseAnswerChanged = caseForms.test(input.userMistake.trim()) && caseForms.test(input.correction.trim());
+    if (/dativ|dative/.test(evidence) && /\bmit\b/i.test(`${input.sourceContext || ''} ${input.userMistake} ${input.correction}`)
+      && (mitPhraseChanged || caseAnswerChanged)) {
+      return { key: 'preposition_dative_mit', title: 'Dative after mit', problemArea: 'prepositions', patternExplanationEnglish: input.explanationEnglish, goldenRuleEnglish: 'Mit takes the dative case.', recommendedDrillType: 'multiple-choice' };
     }
-
-    // 2. OTHER DATIVE PREPOSITIONS (aus, bei, nach, seit, von, zu, gegenüber)
-    if (
-      /\b(bei|nach|seit|von|zu|aus)\b/i.test(input.userMistake) ||
-      /\b(bei|nach|seit|von|zu|aus)\b/i.test(input.correction) ||
-      combinedText.includes('dative preposition') ||
-      combinedText.includes('dativpräposition')
-    ) {
-      if (combinedText.includes('preposition') || combinedText.includes('case') || combinedText.includes('dativ') || combinedText.includes('dative')) {
-        return {
-          key: 'prepositions_dative_fixed',
-          problemArea: 'prepositions',
-          title: 'Fixed Dative prepositions (aus, bei, nach, seit, von, zu)',
-          patternExplanationEnglish:
-            'A fixed group of German prepositions (aus, bei, mit, nach, seit, von, zu) invariably demand the Dative case regardless of movement, location, or intention. Misidentifying the governing case leads to incorrect article declensions.',
-          goldenRuleEnglish:
-            'Mnemonic: "Aus, bei, mit, nach, seit, von, zu — always take the Dative crew!"',
-          recommendedDrillType: 'multiple-choice',
-        };
-      }
+    if (/accusative vs\.? dative|akkusativ vs\.? dativ|direct (?:and|vs\.?) indirect object/.test(evidence)) {
+      return { key: 'case_akkusativ_vs_dativ', title: 'Accusative and dative objects', problemArea: 'akkusativ-vs-dativ', patternExplanationEnglish: input.explanationEnglish, goldenRuleEnglish: 'Check the case required by the verb and the role of the object.', recommendedDrillType: 'multiple-choice' };
     }
-
-    // 3. ACCUSATIVE PREPOSITIONS (durch, für, gegen, ohne, um)
-    if (
-      /\b(für|ohne|durch|um|gegen)\b/i.test(input.userMistake) ||
-      /\b(für|ohne|durch|um|gegen)\b/i.test(input.correction) ||
-      combinedText.includes('accusative preposition') ||
-      combinedText.includes('akkusativpräposition')
-    ) {
-      if (combinedText.includes('preposition') || combinedText.includes('akkusativ') || combinedText.includes('accusative') || combinedText.includes('case')) {
-        return {
-          key: 'prepositions_accusative_fixed',
-          problemArea: 'prepositions',
-          title: 'Accusative prepositions (durch, für, gegen, ohne, um)',
-          patternExplanationEnglish:
-            'Prepositions like "für", "ohne", "durch", "um", and "gegen" strictly govern the Accusative case (Akkusativ). Learners often mistakenly apply Dative endings or omit the masculine accusative marker "-en" (den/einen).',
-          goldenRuleEnglish:
-            'Golden Rule: "DOGFU" (durch, ohne, gegen, für, um) always triggers the Accusative (e.g., für den Mann, ohne einen Cent).',
-          recommendedDrillType: 'multiple-choice',
-        };
-      }
-    }
-
-    // 4. TWO-WAY PREPOSITIONS (Wechselpräpositionen: in, an, auf, neben, hinter, über, unter, vor, zwischen)
-    if (
-      combinedText.includes('two-way') ||
-      combinedText.includes('wechselpräposition') ||
-      combinedText.includes('wo vs wohin') ||
-      combinedText.includes('location vs motion') ||
-      combinedText.includes('direction') ||
-      (/\b(in|an|auf|neben|hinter|über|unter|vor|zwischen)\b/i.test(combinedText) && (combinedText.includes('dativ') || combinedText.includes('akkusativ')))
-    ) {
-      return {
-        key: 'prepositions_two_way_cases',
-        problemArea: 'akkusativ-vs-dativ',
-        title: 'Two-Way Prepositions: Akkusativ (Destination) vs. Dativ (Location)',
-        patternExplanationEnglish:
-          'Two-way prepositions (in, an, auf, neben, hinter, über, unter, vor, zwischen) take Akkusativ when there is a change of location or destination ("Wohin? / Where to?"), and Dativ when indicating stationary location ("Wo? / Where?").',
-        goldenRuleEnglish:
-          'Ask: "Wohin?" (Movement to destination) = Akkusativ (in den Park); "Wo?" (Stationary location) = Dativ (im Park).',
-        recommendedDrillType: 'multiple-choice',
-      };
-    }
-
-    // 5. AKKUSATIV VS. DATIV (General Case Distinction & Verb Governing)
-    if (
-      combinedText.includes('akkusativ vs. dativ') ||
-      combinedText.includes('accusative vs dative') ||
-      combinedText.includes('dative verb') ||
-      combinedText.includes('direct object') ||
-      combinedText.includes('indirect object') ||
-      combinedText.includes('wem vs wen') ||
-      /\b(helfen|danken|gefallen|gehören|schmecken|passen|antworten)\b/i.test(combinedText)
-    ) {
-      return {
-        key: 'case_akkusativ_vs_dativ',
-        problemArea: 'akkusativ-vs-dativ',
-        title: 'Akkusativ vs. Dativ: Direct vs. Indirect Objects & Special Dative Verbs',
-        patternExplanationEnglish:
-          'Accusative marks the direct recipient of an action ("Wen/Was?"), while Dative marks the indirect recipient ("Wem?"). Furthermore, core German verbs like "helfen", "danken", and "gefallen" unexpectedly require a Dative object.',
-        goldenRuleEnglish:
-          'Direct target = Akkusativ ("Ich sehe den Hund"); Beneficiary or Dative verb = Dativ ("Ich helfe dem Hund").',
-        recommendedDrillType: 'multiple-choice',
-      };
-    }
-
-    // 6. SEPARABLE VERBS (Trennbare Verben)
-    if (
-      combinedText.includes('separable') ||
-      combinedText.includes('trennbar') ||
-      combinedText.includes('prefix') ||
-      combinedText.includes('präfix') ||
-      /\b(aufstehen|einkaufen|mitkommen|fernsehen|anrufen|einladen|aussteigen|abholen)\b/i.test(combinedText)
-    ) {
-      return {
-        key: 'separable_verbs_prefix_position',
-        problemArea: 'separable-verbs',
-        title: 'Separable Verbs: Prefix detachment and clause-final placement',
-        patternExplanationEnglish:
-          'In simple main clauses (present/past tense), separable prefixes (ab-, an-, auf-, aus-, ein-, mit-, vor-, zu-) detach from the root verb and relocate to the absolute final position of the clause.',
-        goldenRuleEnglish:
-          'Root verb takes Position 2; prefix jumps to the very end ("Ich stehe jeden Morgen früh auf").',
-        recommendedDrillType: 'word-order',
-      };
-    }
-
-    // 7. VERB POSITION: SUBORDINATE CLAUSE (Nebensatz: weil, dass, wenn, ob, obwohl)
-    if (
-      combinedText.includes('subordinate') ||
-      combinedText.includes('nebensatz') ||
-      combinedText.includes('verb at end') ||
-      combinedText.includes('verb-at-the-end') ||
-      combinedText.includes('verb-final') ||
-      /\b(weil|dass|daß|wenn|ob|obwohl|als|bevor|während)\b/i.test(combinedText)
-    ) {
-      return {
-        key: 'word_order_subordinate_verb_final',
-        problemArea: 'word-order',
-        title: 'Word order: Verb-final position in subordinate clauses (weil, dass, wenn)',
-        patternExplanationEnglish:
-          'Subordinating conjunctions (such as "weil", "dass", "wenn", "ob", "obwohl") introduce a Nebensatz where the conjugated verb MUST be placed at the very end of the clause, unlike the English subject-verb order.',
-        goldenRuleEnglish:
-          'Conjunction kicks the conjugated verb to the end: "... weil ich heute keine Zeit habe" (NOT "... weil ich habe keine Zeit").',
-        recommendedDrillType: 'word-order',
-      };
-    }
-
-    // 8. VERB POSITION: V2 IN MAIN CLAUSES (Inversion after adverbs/time)
-    if (
-      combinedText.includes('v2') ||
-      combinedText.includes('verb-second') ||
-      combinedText.includes('verb second') ||
-      combinedText.includes('inversion') ||
-      combinedText.includes('verb position') ||
-      combinedText.includes('verbstellung') ||
-      combinedText.includes('word order')
-    ) {
-      return {
-        key: 'verb_position_v2_main_clause',
-        problemArea: 'verb-position',
-        title: 'Verb position: The V2 (Verb-Second) rule in main clauses',
-        patternExplanationEnglish:
-          'In standard German declarative main clauses, the conjugated verb ALWAYS occupies position 2. When an element other than the subject (such as a time adverb or place phrase) starts the sentence, the subject flips behind the verb.',
-        goldenRuleEnglish:
-          'Position 1: First element (e.g. "Heute"); Position 2: Conjugated verb ("gehe"); Position 3: Subject ("ich").',
-        recommendedDrillType: 'word-order',
-      };
-    }
-
-    // 9. VERB CONJUGATION: IRREGULAR STEM VOWEL CHANGES & MODALS
-    if (
-      combinedText.includes('stem vowel') ||
-      combinedText.includes('vokalwechsel') ||
-      combinedText.includes('irregular verb') ||
-      combinedText.includes('unregelmäßig') ||
-      combinedText.includes('conjugat') ||
-      combinedText.includes('konjugation') ||
-      combinedText.includes('modal')
-    ) {
-      return {
-        key: 'verb_conjugation_stem_changes',
-        problemArea: 'verb-conjugation',
-        title: 'Verb conjugation: Stem vowel changes (e -> i/ie, a -> ä) in 2nd/3rd person',
-        patternExplanationEnglish:
-          'Many common German strong verbs modify their root stem vowel specifically for "du" and "er/sie/es" (e.g., geben -> du gibst/er gibt, fahren -> du fährst/er fährt, sehen -> du siehst/er sieht).',
-        goldenRuleEnglish:
-          'Watch 2nd & 3rd person singular: e becomes i/ie (sprechen -> spricht), a becomes ä (schlafen -> schläft).',
-        recommendedDrillType: 'fill-blank',
-      };
-    }
-
-    // 10. ADJECTIVE ENDINGS (Adjektivdeklination)
-    if (
-      combinedText.includes('adjective') ||
-      combinedText.includes('adjektiv') ||
-      combinedText.includes('declension') ||
-      combinedText.includes('ending') ||
-      combinedText.includes('endung')
-    ) {
-      return {
-        key: 'adjective_endings_declension',
-        problemArea: 'adjective-endings',
-        title: 'Adjective endings: Declension after definite and indefinite articles',
-        patternExplanationEnglish:
-          'German adjective endings shift based on gender, grammatical case, and whether they follow a definite article ("der/die/das" = weak ending) or an indefinite article ("ein/eine/ein" = mixed ending).',
-        goldenRuleEnglish:
-          'Definite article nominative takes "-e"; Dative, Genitive, and plural always take "-en" (mit dem neuen Auto).',
-        recommendedDrillType: 'multiple-choice',
-      };
-    }
-
-    // 11. TENSES: PERFEKT AUXILIARY (haben vs. sein) & PARTICIPLES
-    if (
-      combinedText.includes('perfekt') ||
-      combinedText.includes('haben vs sein') ||
-      combinedText.includes('haben vs. sein') ||
-      combinedText.includes('past participle') ||
-      combinedText.includes('partizip ii') ||
-      combinedText.includes('tense') ||
-      combinedText.includes('präteritum')
-    ) {
-      return {
-        key: 'tenses_perfekt_auxiliary_selection',
-        problemArea: 'tenses',
-        title: 'Tenses: Perfekt auxiliary verb selection (haben vs. sein)',
-        patternExplanationEnglish:
-          'In the conversational past tense (Perfekt), verbs indicating a change of location (gehen, fahren, fliegen) or change of physical state (aufwachen, einschlafen) take "sein", as do "bleiben" and "sein". Transitive verbs take "haben".',
-        goldenRuleEnglish:
-          'Motion/state change verbs = SEIN ("Ich bin gefahren"); all other standard action verbs = HABEN ("Ich habe gegessen").',
-        recommendedDrillType: 'multiple-choice',
-      };
-    }
-
-    // 12. ARTICLE SELECTION & NOUN GENDER
-    if (
-      combinedText.includes('article') ||
-      combinedText.includes('artikel') ||
-      combinedText.includes('gender') ||
-      combinedText.includes('genus') ||
-      combinedText.includes('der/die/das') ||
-      combinedText.includes('der, die, das') ||
-      input.category === 'article'
-    ) {
-      return {
-        key: 'article_selection_gender_assignment',
-        problemArea: 'article-selection',
-        title: 'Article selection: German grammatical gender (der / die / das)',
-        patternExplanationEnglish:
-          'German nouns possess inherent grammatical gender (masculine "der", feminine "die", neuter "das") that do not correlate to biological gender. Suffix rules (e.g. -ung, -heit, -keit are feminine; -chen, -lein, -ment are neuter) provide helpful guideposts.',
-        goldenRuleEnglish:
-          'Always memorize German nouns together with their definite article and plural form as a single unit.',
-        recommendedDrillType: 'multiple-choice',
-      };
-    }
-
-    // 13. SENTENCE STRUCTURE & ADVERBIAL ORDER (TeKaMoLo & Negation)
-    if (
-      combinedText.includes('tekamolo') ||
-      combinedText.includes('adverb') ||
-      combinedText.includes('sentence structure') ||
-      combinedText.includes('satzbau') ||
-      combinedText.includes('nicht') ||
-      combinedText.includes('negation')
-    ) {
-      return {
-        key: 'sentence_structure_tekamolo_negation',
-        problemArea: 'sentence-structure',
-        title: 'Sentence structure: TeKaMoLo adverb order and "nicht" placement',
-        patternExplanationEnglish:
-          'When multiple adverbial phrases modify a clause, German adheres to TeKaMoLo order: Temporal (when) -> Kausal (why) -> Modal (how) -> Lokal (where). Furthermore, "nicht" sits before the specific word it negates, or at the end for whole clauses.',
-        goldenRuleEnglish:
-          'Te-Ka-Mo-Lo order: When? (heute) -> Why? (wegen des Regens) -> How? (mit dem Bus) -> Where? (zur Schule).',
-        recommendedDrillType: 'word-order',
-      };
-    }
-
-    // 14. VOCABULARY MEANING / USAGE / COLLOCATIONS
-    if (
-      combinedText.includes('vocabulary') ||
-      combinedText.includes('wortschatz') ||
-      combinedText.includes('meaning') ||
-      combinedText.includes('collocation') ||
-      combinedText.includes('false friend') ||
-      combinedText.includes('word choice') ||
-      input.category === 'vocabulary'
-    ) {
-      return {
-        key: 'vocab_meaning_collocation_usage',
-        problemArea: 'vocabulary-meaning-usage',
-        title: 'Vocabulary meaning and contextual collocations',
-        patternExplanationEnglish:
-          'German vocabulary frequently employs nuanced distinction pairs (such as "wissen" for factual knowledge vs. "kennen" for personal acquaintance, or "bekommen" to receive vs. false-friend "become").',
-        goldenRuleEnglish:
-          'Learn verbs with their natural prepositions and collocations rather than isolated English word-for-word translations.',
-        recommendedDrillType: 'multiple-choice',
-      };
-    }
-
-    // Default fallback based on category
-    return {
-      key: `general_${input.category || 'grammar'}_remediation`,
-      problemArea: (input.category as WeaknessProblemArea) || 'grammar' as any || 'sentence-structure',
-      title: input.concept || 'Grammar and sentence mechanics',
-      patternExplanationEnglish:
-        input.explanationEnglish ||
-        'German grammatical rules require precision with noun cases, verb agreements, and structural clause positions.',
-      goldenRuleEnglish: 'Review this concept carefully to build fluent conversational precision.',
-      recommendedDrillType: 'multiple-choice',
-    };
+    return generalDiagnosis(input);
   }
 
-  /**
-   * Generates a completely new, targeted drill tailored specifically to the diagnosed underlying weakness.
-   * NEVER repeats the exact original sentence the learner got wrong.
-   */
   public generateTargetedExerciseForWeakness(
-    weaknessKey: string,
-    level: CEFRLevel,
-    fallbackMistakeId: string
+    weaknessKey: string, level: CEFRLevel, mistakeId: string, options: RevisionDrillOptions = {},
   ): TargetedRevisionExercise {
-    const drills = DRILL_BANK_BY_WEAKNESS[weaknessKey] || DEFAULT_DRILLS;
-    const levelDrills = drills.filter((d) => d.level === level);
-    const chosen = (levelDrills.length > 0 ? levelDrills : drills)[
-      Math.floor(Math.random() * (levelDrills.length > 0 ? levelDrills.length : drills.length))
-    ];
+    const previous = new Set(options.previous || []);
+    const sourceTopic = options.sourceTopic || TOPICS.find(topic => grammarWeaknessKey(topic) === weaknessKey);
+    if (sourceTopic && grammarWeaknessKey(sourceTopic) === weaknessKey && DAILY_TOPICS[level].includes(sourceTopic)) {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const bank = buildDailyPractice({ level, topics: [sourceTopic], extra: true, count: 6,
+          seed: `revision-${mistakeId}-${Date.now()}-${Math.random()}-${attempt}`, previous: [...previous] });
+        const chosen = bank.questions.find(question => question.topic === sourceTopic && question.section === 'grammar'
+          && question.format !== 'typed' && !previous.has(questionKey(question)) && !previous.has(question.prompt)
+          && !previous.has(`Sentence:${question.example}`));
+        if (chosen) return {
+          id: `rev-bank-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, mistakeId,
+          targetConcept: sourceTopic, sourceTopic, level, activityType: 'exercises',
+          exerciseType: chosen.format === 'order' ? 'word-order' : 'multiple-choice', answerFormat: chosen.format === 'order' ? 'order' : 'choice',
+          question: chosen.prompt, options: chosen.options, correctAnswer: chosen.answer,
+          acceptedAnswers: chosen.acceptedAnswers, explanationEnglish: chosen.explanation,
+          instructionEnglish: chosen.format === 'order' ? 'Tap the blocks in the correct order. Tap a selected block to remove it.' : 'Choose the answer that completes this new sentence.',
+          hintEnglish: chosen.hint, ruleSummaryEnglish: chosen.explanation,
+          weaknessKey, weaknessTitle: sourceTopic, weaknessProblemArea: TOPIC_AREAS[sourceTopic] || 'sentence-structure',
+          source: 'practice-bank', masteryEligible: true, questionKey: questionKey(chosen),
+        };
+      }
+      throw new Error('You have reviewed the available new sentences for this topic. Your earlier results are saved; choose another topic for now.');
+    }
 
+    // Keep original authored drills only for an exact supported weakness and level.
+    const chosen = DRILL_BANK_BY_WEAKNESS[weaknessKey]?.find(drill => drill.level === level
+      && !previous.has(drill.question) && !previous.has(`${drill.question} [answer: ${drill.correctAnswer}]`));
+    if (!chosen) throw new Error('A verified new drill is not available for this saved correction at your level. You can review the original explanation or choose a known grammar topic for extra practice.');
     return {
-      id: `rev-weakness-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      mistakeId: fallbackMistakeId,
-      targetConcept: chosen.title,
-      level,
-      activityType: 'exercises',
-      exerciseType: chosen.exerciseType,
-      question: chosen.question,
-      instructionEnglish: chosen.instructionEnglish,
-      options: chosen.options,
-      correctAnswer: chosen.correctAnswer,
-      explanationEnglish: chosen.explanationEnglish,
-      hintEnglish: chosen.hintEnglish,
-      ruleSummaryEnglish: chosen.ruleSummaryEnglish,
-      weaknessKey,
-      weaknessTitle: chosen.title,
-      weaknessProblemArea: chosen.problemArea,
+      id: `rev-authored-${Date.now()}`, mistakeId, targetConcept: chosen.title, level, activityType: 'exercises',
+      exerciseType: chosen.exerciseType, answerFormat: 'choice', question: chosen.question,
+      instructionEnglish: chosen.instructionEnglish, options: chosen.options, correctAnswer: chosen.correctAnswer,
+      explanationEnglish: chosen.explanationEnglish, hintEnglish: chosen.hintEnglish, ruleSummaryEnglish: chosen.ruleSummaryEnglish,
+      weaknessKey, weaknessTitle: chosen.title, weaknessProblemArea: chosen.problemArea,
+      source: 'practice-bank', masteryEligible: true, questionKey: `${chosen.question} [answer: ${chosen.correctAnswer}]`,
     };
   }
 }
-
 export const weaknessAnalysisService = WeaknessAnalysisService.getInstance();
 
 interface DrillTemplate {
