@@ -162,7 +162,7 @@ test('malformed legacy rendering values remain stored but cannot enter the pract
   assert.equal(values.get('linguawelle_daily_v1_B1'), original, 'reading never rewrites or deletes invalid data');
   persistDailySession('B1', valid, []);
   const saved = JSON.parse(values.get('linguawelle_daily_v1_B1')!);
-  assert.deepEqual(saved.filter((entry: DailySession) => entry.id !== 'valid'), malformed, 'a new session preserves every malformed legacy record verbatim');
+  assert.deepEqual(saved.filter((entry: DailySession) => entry.id !== 'valid'), JSON.parse(original), 'a new session preserves every malformed legacy record verbatim');
 
   values.set('linguawelle_daily_v1_B1', JSON.stringify([{ ...valid, position: { section: 'grammar', index: 999 }, assessment: { scores: [2, 2], feedback: {}, model: {} } }]));
   const recovered = readDailyHistory('B1')[0];
