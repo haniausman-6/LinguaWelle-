@@ -1,3 +1,4 @@
+import { fetchLearning } from '../services/moduleRequest.ts';
 import React, { useState, useEffect } from 'react';
 import {
   BookOpen,
@@ -50,6 +51,8 @@ export const ReadingView: React.FC<ReadingViewProps> = ({ currentLevel }) => {
     setSelectedAnswers({});
     setFeedbackNotice(null);
   }, [currentLevel]);
+
+  useEffect(() => { setIsPlaying(false); return () => speechService.cancelSpeech(); }, [currentLevel]);
 
   const difficultySublevel = exerciseProgressStorage.getDifficultySublevel(`reading-${currentLevel}`, currentLevel);
 
@@ -107,7 +110,7 @@ export const ReadingView: React.FC<ReadingViewProps> = ({ currentLevel }) => {
     setFeedbackNotice(null);
 
     try {
-      const res = await fetch('/api/adaptive/generate-reading', {
+      const res = await fetchLearning('/api/adaptive/generate-reading', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -122,12 +125,15 @@ export const ReadingView: React.FC<ReadingViewProps> = ({ currentLevel }) => {
       }
 
       const newPassage: ReadingPassage = await res.json();
+      if (!newPassage?.id || !newPassage.title || typeof newPassage.germanText !== 'string' || !newPassage.englishGlossary || typeof newPassage.englishGlossary !== 'object' || !Array.isArray(newPassage.questions) || !newPassage.questions.length || newPassage.questions.some(q => !q.question || !Array.isArray(q.options) || !Number.isInteger(q.correctIndex) || !q.options[q.correctIndex] || !q.explanationEnglish)) throw new Error('The new passage was incomplete. Your current reading is still available.');
+      speechService.cancelSpeech();
+      setIsPlaying(false);
       setReading(newPassage);
       setSelectedAnswers({});
       setFeedbackNotice(`✨ Fresh reading passage generated: "${newPassage.title}"!`);
     } catch (e) {
       console.error('Error generating adaptive reading:', e);
-      setFeedbackNotice('Could not generate a new passage right now. Please try again.');
+      setFeedbackNotice(e instanceof Error ? e.message : 'New passages are unavailable. You can keep using this reading.');
     } finally {
       setIsGeneratingNew(false);
       setTimeout(() => setFeedbackNotice(null), 5000);
@@ -142,24 +148,24 @@ export const ReadingView: React.FC<ReadingViewProps> = ({ currentLevel }) => {
   const isAced = isFinished && correctCount === reading.questions.length;
 
   return (
-    <div id="reading-view" className="flex-1 overflow-y-auto p-4 sm:p-6 max-w-5xl mx-auto w-full space-y-6">
+    <div id="reading-view" className="min-w-0 min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 max-w-5xl mx-auto w-full space-y-6">
       {/* Header Banner */}
-      <div className="bg-white dark:bg-stone-900 p-4 sm:p-5 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="lw-module-intro bg-white dark:bg-stone-900 p-4 sm:p-5 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-lg sm:text-xl font-bold text-stone-900 dark:text-stone-100">
-              {levelInfo.name} Leseverstehen ({currentLevel})
+              Reading
             </h2>
             <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200 border border-amber-300">
               {currentLevel}
             </span>
             <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border border-stone-300 dark:border-stone-700 flex items-center gap-1">
               <TrendingUp className="w-3 h-3 text-amber-700 dark:text-amber-400" />
-              <span>Nuance Sub-level {difficultySublevel}/5</span>
+              <span>Practice difficulty {difficultySublevel}/5</span>
             </span>
           </div>
           <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400 mt-1">
-            Authentic German reading comprehension calibrated precisely to CEFR {currentLevel} sentence complexity. Once completed, generate fresh passages so learning never stops!
+            Read the German passage, use the glossary when you need it, and tap your answers to the comprehension questions. You can also listen to the text.
           </p>
         </div>
 
@@ -219,7 +225,7 @@ export const ReadingView: React.FC<ReadingViewProps> = ({ currentLevel }) => {
             <div>
               <h4 className="text-sm font-bold text-stone-900 dark:text-stone-100">
                 {isAced
-                  ? 'Passage Mastered! Ready for new reading material'
+                  ? 'Every answer correct — lovely work!'
                   : `Comprehension Questions Answered (${correctCount}/${reading.questions.length})`}
               </h4>
               <p className="text-xs text-stone-600 dark:text-stone-300">
@@ -236,14 +242,16 @@ export const ReadingView: React.FC<ReadingViewProps> = ({ currentLevel }) => {
             className="px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs whitespace-nowrap"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Generate Next Passage (No Repeats)</span>
+            <span>New reading passage</span>
           </button>
         </div>
       )}
 
+      {isFinished && !isAced && <button className="lw-button-secondary" onClick={() => setSelectedAnswers(previous => Object.fromEntries(Object.entries(previous).filter(([index, answer]) => reading.questions[Number(index)]?.correctIndex === answer)))}>Retry missed reading questions</button>}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Reading Passage + Glossary */}
-        <div className="lg:col-span-7 space-y-4">
+        <div className="lg:col-span-7 min-w-0 space-y-4">
           <div className="bg-white dark:bg-stone-900 p-5 sm:p-6 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs space-y-4">
             <div>
               <span className="text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-400">
@@ -269,7 +277,7 @@ export const ReadingView: React.FC<ReadingViewProps> = ({ currentLevel }) => {
               {Object.entries(reading.englishGlossary).map(([term, definition], idx) => (
                 <div
                   key={idx}
-                  className="p-2 rounded-lg bg-stone-50 dark:bg-stone-800 text-xs flex items-center justify-between border border-stone-100 dark:border-stone-800"
+                  className="p-2 rounded-lg bg-stone-50 dark:bg-stone-800 text-xs flex flex-wrap gap-x-2 gap-y-1 items-center justify-between border border-stone-100 dark:border-stone-800"
                 >
                   <span className="font-bold text-stone-900 dark:text-stone-100">{term}</span>
                   <span className="text-stone-500 dark:text-stone-400">= {definition}</span>
@@ -280,7 +288,7 @@ export const ReadingView: React.FC<ReadingViewProps> = ({ currentLevel }) => {
         </div>
 
         {/* Right: Reading Comprehension Questions */}
-        <div className="lg:col-span-5 space-y-4">
+        <div className="lg:col-span-5 min-w-0 space-y-4">
           <span className="text-xs font-bold uppercase tracking-wider text-stone-400 block px-1">
             Comprehension Questions
           </span>

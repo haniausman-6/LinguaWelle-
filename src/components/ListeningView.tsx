@@ -1,3 +1,4 @@
+import { fetchLearning } from '../services/moduleRequest.ts';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Headphones,
@@ -160,9 +161,7 @@ export const ListeningView: React.FC<ListeningViewProps> = ({
     const updateList = () => {
       const currentList = listeningStorage.getItemsForLevel(currentLevel);
       setItems(currentList);
-      if (!currentList.some((it) => it.id === activeItemId)) {
-        setActiveItemId(currentList[0]?.id || '');
-      }
+      setActiveItemId(previous => currentList.some(item => item.id === previous) ? previous : currentList[0]?.id || '');
     };
 
     updateList();
@@ -192,7 +191,8 @@ export const ListeningView: React.FC<ListeningViewProps> = ({
 
     loadVoices();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.onvoiceschanged = loadVoices;
+      window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
+      return () => window.speechSynthesis.removeEventListener('voiceschanged', loadVoices);
     }
   }, []);
 
@@ -395,7 +395,7 @@ export const ListeningView: React.FC<ListeningViewProps> = ({
     setFeedbackNotice(null);
     try {
       const excludeTitles = items.map((i) => i.title);
-      const res = await fetch('/api/adaptive/generate-listening', {
+      const res = await fetchLearning('/api/adaptive/generate-listening', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -411,12 +411,13 @@ export const ListeningView: React.FC<ListeningViewProps> = ({
       }
 
       const newExercise: ListeningItem = await res.json();
+      if (!newExercise?.id || !newExercise.germanTitle || typeof newExercise.audioText !== 'string' || !Array.isArray(newExercise.questions) || !newExercise.questions.length) throw new Error('The new listening exercise was incomplete. Please use one of your existing exercises.');
       listeningStorage.addGeneratedItem(newExercise);
       setActiveItemId(newExercise.id);
       setFeedbackNotice(`Fresh exercise generated: "${newExercise.germanTitle}"`);
     } catch (err) {
       console.error('Error generating listening exercise:', err);
-      setFeedbackNotice('Could not generate exercise. Please check network connection.');
+      setFeedbackNotice(err instanceof Error ? err.message : 'New audio exercises are unavailable. Your existing listening practice is ready to use.');
     } finally {
       setIsGenerating(false);
     }
@@ -437,11 +438,11 @@ export const ListeningView: React.FC<ListeningViewProps> = ({
     : 0;
 
   return (
-    <div id="listening-view" className="space-y-6 max-w-5xl mx-auto pb-12">
+    <div id="listening-view" className="min-w-0 space-y-6 max-w-5xl mx-auto pb-12">
       {/* 1. Header & Level Badge */}
       <div
         id="listening-header-card"
-        className="bg-white dark:bg-stone-850 border border-stone-200 dark:border-stone-750 rounded-2xl p-5 sm:p-6 shadow-xs transition-colors"
+        className="lw-module-intro bg-white dark:bg-stone-850 border border-stone-200 dark:border-stone-750 rounded-2xl p-5 sm:p-6 shadow-xs transition-colors"
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -451,14 +452,14 @@ export const ListeningView: React.FC<ListeningViewProps> = ({
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-xl sm:text-2xl font-bold text-stone-900 dark:text-stone-100 tracking-tight">
-                  Hörverstehen
+                  Listening
                 </h1>
                 <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300 border border-amber-300/40">
                   {currentLevel} • {levelInfo.name}
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-350 mt-0.5">
-                Authentic German audio calibrated for {currentLevel} with Goethe-style questions & speech controls
+                Choose an everyday situation, listen at your own pace, then answer the questions. Open the transcript whenever you need extra help.
               </p>
             </div>
           </div>
@@ -507,7 +508,7 @@ export const ListeningView: React.FC<ListeningViewProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pb-1">
+        <div className="flex flex-wrap items-center gap-2 pb-1">
           {(Object.keys(CATEGORY_CONFIG) as Array<ListeningActivityCategory | 'all'>).map((catKey) => {
             const cfg = CATEGORY_CONFIG[catKey];
             const isSelected = selectedCategory === catKey;
@@ -519,7 +520,8 @@ export const ListeningView: React.FC<ListeningViewProps> = ({
               <button
                 key={catKey}
                 id={`cat-filter-${catKey}`}
-                onClick={() => setSelectedCategory(catKey)}
+                onClick={() => { setSelectedCategory(catKey); const first = items.find(item => catKey === 'all' || item.category === catKey); if (first) setActiveItemId(first.id); }}
+                aria-pressed={isSelected}
                 className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap flex items-center gap-1.5 transition-all shrink-0 border active:scale-95 ${
                   isSelected
                     ? 'bg-amber-700 text-white border-amber-700 shadow-xs'
@@ -554,6 +556,9 @@ export const ListeningView: React.FC<ListeningViewProps> = ({
             <div
               key={item.id}
               id={`listening-item-${item.id}`}
+              tabIndex={0}
+              aria-label={`${item.germanTitle}${isActive ? ', selected' : ''}`}
+              onKeyDown={event => { if (event.target === event.currentTarget && ['Enter', ' '].includes(event.key)) { event.preventDefault(); handleStopAudio(); setActiveItemId(item.id); } }}
               onClick={() => {
                 handleStopAudio();
                 setActiveItemId(item.id);

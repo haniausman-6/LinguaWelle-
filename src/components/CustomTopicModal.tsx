@@ -1,3 +1,4 @@
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog.ts';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Sparkles,
@@ -51,6 +52,8 @@ export const CustomTopicModal: React.FC<CustomTopicModalProps> = ({
       }, 150);
     }
   }, [isOpen, initialTopic]);
+
+  useAccessibleDialog(isOpen, onClose, 'custom-topic-modal', !isLoading);
 
   if (!isOpen) return null;
 

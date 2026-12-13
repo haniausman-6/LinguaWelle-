@@ -1,5 +1,8 @@
-import { DailyAdaptiveView } from './components/DailyAdaptiveView.tsx';
-import React, { useState, useEffect, useRef } from 'react';
+import { AppShell } from './components/AppShell.tsx';
+import { LearningErrorBoundary } from './components/LearningErrorBoundary.tsx';
+import { ACTIVITY_LABELS, activityFromHash, activityHash, topicFromHash, isActivity, readPreferences, savePreferences, type ActivityType, type LastActivity } from './services/navigation.ts';
+import { fetchLearning } from './services/moduleRequest.ts';
+import React, { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import {
   Mic,
   MicOff,
@@ -25,6 +28,8 @@ import {
   Headphones,
   Flame,
   Search,
+  Menu,
+  X,
 } from 'lucide-react';
 import {
   Message,
@@ -41,43 +46,50 @@ import { SessionRecapModal } from './components/SessionRecapModal.tsx';
 import { SCENARIOS, ScenarioSelector } from './components/ScenarioSelector.tsx';
 import { LevelSelector } from './components/LevelSelector.tsx';
 import { CustomTopicModal } from './components/CustomTopicModal.tsx';
-import { VocabularyView } from './components/VocabularyView.tsx';
-import { GrammarView } from './components/GrammarView.tsx';
-import { ReadingView } from './components/ReadingView.tsx';
-import { WritingView } from './components/WritingView.tsx';
-import { ExercisesView } from './components/ExercisesView.tsx';
-import { LevelTestView } from './components/LevelTestView.tsx';
-import { TargetedRevisionView } from './components/TargetedRevisionView.tsx';
 import { HomeDashboardView } from './components/HomeDashboardView.tsx';
 import { DailyPracticeModal } from './components/DailyPracticeModal.tsx';
-import { CurriculumView } from './components/CurriculumView.tsx';
-import { ListeningView } from './components/ListeningView.tsx';
 import { GlobalSearchModal } from './components/GlobalSearchModal.tsx';
 import { mistakeStorage } from './services/mistakeStorage.ts';
 import { exerciseProgressStorage } from './services/exerciseProgressStorage.ts';
 import { achievementService } from './services/achievementService.ts';
 
-type ActivityType =
-  | 'dashboard'
-  | 'curriculum'
-  | 'vocabulary'
-  | 'grammar'
-  | 'reading'
-  | 'writing'
-  | 'listening'
-  | 'dialogue'
-  | 'exercises'
-  | 'revision'
-  | 'test';
+const DailyAdaptiveView = lazy(() => import('./components/DailyAdaptiveView.tsx').then(module => ({ default: module.DailyAdaptiveView })));
+const ProgressView = lazy(() => import('./components/ProgressView.tsx').then(module => ({ default: module.ProgressView })));
+const VocabularyView = lazy(() => import('./components/VocabularyView.tsx').then(module => ({ default: module.VocabularyView })));
+const GrammarView = lazy(() => import('./components/GrammarView.tsx').then(module => ({ default: module.GrammarView })));
+const ReadingView = lazy(() => import('./components/ReadingView.tsx').then(module => ({ default: module.ReadingView })));
+const WritingView = lazy(() => import('./components/WritingView.tsx').then(module => ({ default: module.WritingView })));
+const ExercisesView = lazy(() => import('./components/ExercisesView.tsx').then(module => ({ default: module.ExercisesView })));
+const LevelTestView = lazy(() => import('./components/LevelTestView.tsx').then(module => ({ default: module.LevelTestView })));
+const TargetedRevisionView = lazy(() => import('./components/TargetedRevisionView.tsx').then(module => ({ default: module.TargetedRevisionView })));
+const CurriculumView = lazy(() => import('./components/CurriculumView.tsx').then(module => ({ default: module.CurriculumView })));
+const ListeningView = lazy(() => import('./components/ListeningView.tsx').then(module => ({ default: module.ListeningView })));
 
 export default function App() {
   // Scenario & Level states
   const [currentScenario, setCurrentScenario] = useState<Scenario>(SCENARIOS[0]);
-  const [currentLevel, setCurrentLevel] = useState<CEFRLevel>('A2');
-  const [currentAssessedLevel, setCurrentAssessedLevel] = useState<CEFRLevel>('A2');
-  const [activeActivity, setActiveActivity] = useState<ActivityType>('dashboard');
+  const [currentLevel, setCurrentLevel] = useState<CEFRLevel>(() => readPreferences().level);
+  const [currentAssessedLevel, setCurrentAssessedLevel] = useState<CEFRLevel>(() => readPreferences().level);
+  const [activeActivity, setActiveActivity] = useState<ActivityType>(activityFromHash);
+  const [lastActivity, setLastActivity] = useState<LastActivity | undefined>(() => readPreferences().lastActivity);
+  const activeActivityRef = useRef(activeActivity);
+  const conversationEpoch = useRef(0);
+  const reviewedEpoch = useRef<number | null>(null);
+  const navigate = (activity: ActivityType, topicId?: string) => {
+    setCurriculumTopicId(topicId);
+    activeActivityRef.current = activity;
+    speechService.cancelSpeech();
+    speechService.stopListening();
+    setIsListening(false);
+    setIsSpeaking(false);
+    setPlayingMessageId(null);
+    setInterimTranscript('');
+    setActiveActivity(activity);
+    const nextHash = activityHash(activity, topicId);
+    if (window.location.hash !== nextHash) window.location.hash = nextHash;
+  };
   const [showDailyPracticeModal, setShowDailyPracticeModal] = useState<boolean>(false);
-  const [curriculumTopicId, setCurriculumTopicId] = useState<string | undefined>(undefined);
+  const [curriculumTopicId, setCurriculumTopicId] = useState<string | undefined>(topicFromHash);
 
   // Messages & Conversation state
   const [messages, setMessages] = useState<Message[]>([]);
@@ -90,8 +102,9 @@ export default function App() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
   const [speechSpeed, setSpeechSpeed] = useState<number>(0.92); // 0.8x for slow, 0.95 for normal
-  const [handsFreeMode, setHandsFreeMode] = useState<boolean>(true); // Auto-mic after tutor finishes
+  const [handsFreeMode, setHandsFreeMode] = useState<boolean>(false); // Auto-mic after tutor finishes
   const [autoSpeakTutor, setAutoSpeakTutor] = useState<boolean>(true); // Speak replies out loud
+  const [tutorErrorMessage, setTutorErrorMessage] = useState<string | null>(null);
   const [micErrorMessage, setMicErrorMessage] = useState<string | null>(null);
 
   // Modals
@@ -109,6 +122,33 @@ export default function App() {
   const [totalCorrectionsCount, setTotalCorrectionsCount] = useState<number>(0);
   const [unmasteredMistakesCount, setUnmasteredMistakesCount] = useState<number>(0);
   const [milestoneStats, setMilestoneStats] = useState(() => achievementService.getUserStats());
+
+  // Additive preferences preserve every existing learning-data key.
+  useEffect(() => {
+    if (activeActivity === 'dashboard' || activeActivity === 'progress') {
+      savePreferences({ level: currentLevel, lastActivity });
+      return;
+    }
+    const next = { activity: activeActivity, level: currentLevel, topicId: curriculumTopicId, title: ACTIVITY_LABELS[activeActivity] };
+    setLastActivity(next);
+    savePreferences({ level: currentLevel, lastActivity: next });
+  }, [activeActivity, currentLevel, curriculumTopicId]);
+
+  useEffect(() => {
+    const syncRoute = () => {
+      const activity = activityFromHash();
+      activeActivityRef.current = activity;
+      speechService.cancelSpeech();
+      speechService.stopListening();
+      setIsListening(false);
+      setIsSpeaking(false);
+      setPlayingMessageId(null);
+      setCurriculumTopicId(topicFromHash());
+      setActiveActivity(activity);
+    };
+    window.addEventListener('hashchange', syncRoute);
+    return () => window.removeEventListener('hashchange', syncRoute);
+  }, []);
 
   // Subscribe to tracked mistakes and milestones for dynamic badges
   useEffect(() => {
@@ -164,7 +204,7 @@ export default function App() {
   // Initialize conversation with the chosen scenario's greeting
   useEffect(() => {
     isComponentMounted.current = true;
-    startScenario(currentScenario, 'A2');
+    startScenario(currentScenario, currentLevel);
     return () => {
       isComponentMounted.current = false;
       speechService.cancelSpeech();
@@ -173,6 +213,13 @@ export default function App() {
   }, []);
 
   const startScenario = (scenario: Scenario, level: CEFRLevel = currentLevel) => {
+    conversationEpoch.current += 1;
+    reviewedEpoch.current = null;
+    setIsProcessing(false);
+    setIsCreatingCustomTopic(false);
+    setSummaryLoading(false);
+    setShowRecapModal(false);
+    setTutorErrorMessage(null);
     speechService.cancelSpeech();
     speechService.stopListening();
     setIsListening(false);
@@ -195,7 +242,7 @@ export default function App() {
     setMessages([initialMessage]);
 
     // Automatically speak the tutor greeting if enabled and currently in dialogue
-    if (autoSpeakTutor && activeActivity === 'dialogue') {
+    if (autoSpeakTutor && activeActivityRef.current === 'dialogue') {
       playAudioForMessage(initialMessage);
     }
   };
@@ -206,7 +253,9 @@ export default function App() {
     startScenario(scenario, currentLevel);
   };
 
-  const handleChooseCustomTopic = async (topicString: string) => {
+  const handleChooseCustomTopic = async (topicString: string, practiceLevel: CEFRLevel = currentLevel) => {
+    const requestEpoch = ++conversationEpoch.current;
+    reviewedEpoch.current = null;
     setIsCreatingCustomTopic(true);
     speechService.cancelSpeech();
     speechService.stopListening();
@@ -214,12 +263,12 @@ export default function App() {
     setIsSpeaking(false);
 
     try {
-      const res = await fetch('/api/custom-topic-start', {
+      const res = await fetchLearning('/api/custom-topic-start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           topic: topicString,
-          userLevelPreference: currentLevel,
+          userLevelPreference: practiceLevel,
         }),
       });
 
@@ -228,6 +277,7 @@ export default function App() {
       }
 
       const openingData: CustomTopicOpening = await res.json();
+      if (requestEpoch !== conversationEpoch.current) return;
 
       const newCustomScenario: Scenario = {
         id: `custom-${Date.now()}`,
@@ -240,7 +290,7 @@ export default function App() {
         isCustom: true,
         customTopic: topicString,
         levelContent: {
-          [currentLevel]: {
+          [practiceLevel]: {
             initialPrompt: openingData.initialPrompt,
             starterUserPhrases: openingData.starterUserPhrases || [],
           },
@@ -256,24 +306,25 @@ export default function App() {
         text: openingData.initialPrompt,
         spokenText: openingData.initialPrompt,
         timestamp: new Date(),
-        level: currentLevel,
+        level: practiceLevel,
         quickReplies: openingData.starterUserPhrases || [],
       };
 
       setMessages([initialMessage]);
 
-      if (autoSpeakTutor) {
+      if (autoSpeakTutor && activeActivityRef.current === 'dialogue') {
         playAudioForMessage(initialMessage);
       }
     } catch (err: unknown) {
+      if (requestEpoch !== conversationEpoch.current) return;
       console.error('Custom topic start error:', err);
       // Resilient fallback so learner is never stuck
       const fallbackPrompt =
-        currentLevel === 'A1'
+        practiceLevel === 'A1'
           ? `Hallo! Unser heutiges Thema ist "${topicString}". Was möchtest du dazu sagen?`
-          : currentLevel === 'B1'
+          : practiceLevel === 'B1'
           ? `Hallo! Ein spannendes Thema: "${topicString}". Welche Erfahrungen hast du bisher damit gemacht?`
-          : currentLevel === 'B2'
+          : practiceLevel === 'B2'
           ? `Guten Tag! Ein anspruchsvolles Thema: "${topicString}". Aus welcher Perspektive möchtest du dieses Thema heute analysieren?`
           : `Hallo! Schön, dass wir heute über "${topicString}" sprechen. Was machst du am liebsten in diesem Zusammenhang?`;
 
@@ -304,27 +355,36 @@ export default function App() {
         text: fallbackPrompt,
         spokenText: fallbackPrompt,
         timestamp: new Date(),
-        level: currentLevel,
+        level: practiceLevel,
         quickReplies: fallbackReplies,
       };
 
       setMessages([initialMessage]);
-      if (autoSpeakTutor) {
+      if (autoSpeakTutor && activeActivityRef.current === 'dialogue') {
         playAudioForMessage(initialMessage);
       }
     } finally {
-      setIsCreatingCustomTopic(false);
+      if (requestEpoch === conversationEpoch.current) setIsCreatingCustomTopic(false);
     }
   };
 
   const handleLevelChange = (newLevel: CEFRLevel) => {
     setCurrentLevel(newLevel);
     setCurrentAssessedLevel(newLevel);
+    setCurriculumTopicId(undefined);
+    setTutorErrorMessage(null);
     if (currentScenario.isCustom && currentScenario.customTopic) {
-      handleChooseCustomTopic(currentScenario.customTopic);
+      handleChooseCustomTopic(currentScenario.customTopic, newLevel);
     } else {
       startScenario(currentScenario, newLevel);
     }
+  };
+
+  const handleNavigateActivity = (activity: string, params?: { topicId?: string; level?: CEFRLevel }) => {
+    if (!isActivity(activity)) return;
+    if (params?.level) handleLevelChange(params.level);
+    if (params?.topicId) setCurriculumTopicId(params.topicId);
+    navigate(activity, params?.topicId);
   };
 
   // Play audio for a specific message
@@ -342,7 +402,7 @@ export default function App() {
         setIsSpeaking(false);
         setPlayingMessageId(null);
         // If hands-free mode is on and not currently waiting on a request, start listening!
-        if (handsFreeMode && !isProcessing && isComponentMounted.current) {
+        if (handsFreeMode && !isProcessing && isComponentMounted.current && activeActivityRef.current === 'dialogue') {
           startVoiceRecognition();
         }
       },
@@ -367,7 +427,7 @@ export default function App() {
 
   // Start Speech Recognition
   const startVoiceRecognition = () => {
-    if (isListening || isProcessing) return;
+    if (isListening || isProcessing || activeActivityRef.current !== 'dialogue') return;
     setMicErrorMessage(null);
     speechService.cancelSpeech();
     setIsSpeaking(false);
@@ -418,6 +478,7 @@ export default function App() {
   // Send message to German tutor API
   const handleSendMessage = async (text: string) => {
     if (!text.trim() || isProcessing) return;
+    const requestEpoch = conversationEpoch.current;
 
     // Check if user is saying they want to finish the session
     const lowerText = text.toLowerCase();
@@ -442,6 +503,7 @@ export default function App() {
     setInterimTranscript('');
     setIsProcessing(true);
     setMicErrorMessage(null);
+    setTutorErrorMessage(null);
 
     try {
       // Map messages for Gemini API
@@ -454,7 +516,7 @@ export default function App() {
         ? `User's Custom Topic: "${currentScenario.customTopic || currentScenario.title}". Lukas must stay strictly relevant to this chosen topic throughout the entire conversation, ask natural follow-up questions about it, respond authentically, and encourage the learner to produce German at their selected level (${currentLevel}).`
         : `${currentScenario.germanTitle}: ${currentScenario.description}`;
 
-      const res = await fetch('/api/chat', {
+      const res = await fetchLearning('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -469,6 +531,8 @@ export default function App() {
       }
 
       const tutorData = await res.json();
+      if (requestEpoch !== conversationEpoch.current) return;
+      if (typeof tutorData.tutorResponseGerman !== 'string' || !tutorData.tutorResponseGerman.trim() || !tutorData.correction || typeof tutorData.correction.hasCorrection !== 'boolean') throw new Error('Incomplete tutor response');
 
       const tutorMessage: Message = {
         id: `tutor-${Date.now()}`,
@@ -518,7 +582,7 @@ export default function App() {
       setIsProcessing(false);
 
       // Auto-speak tutor response
-      if (autoSpeakTutor) {
+      if (autoSpeakTutor && activeActivityRef.current === 'dialogue') {
         playAudioForMessage(tutorMessage);
       }
 
@@ -527,29 +591,27 @@ export default function App() {
         fetchSessionSummary([...updatedMessages, tutorMessage]);
       }
     } catch (err: unknown) {
+      if (requestEpoch !== conversationEpoch.current) return;
       const errorMsg = err instanceof Error ? err.message : String(err);
       console.error('Chat error:', errorMsg);
       setIsProcessing(false);
 
-      const fallbackMessage: Message = {
-        id: `tutor-err-${Date.now()}`,
-        role: 'model',
-        text: 'Entschuldigung, ich habe dich kurz nicht verstanden. Könntest du das noch einmal wiederholen?',
-        spokenText:
-          'Entschuldigung, ich habe dich kurz nicht verstanden. Könntest du das noch einmal wiederholen?',
-        timestamp: new Date(),
-        quickReplies: ['Ja, gerne.', 'Können wir von vorne anfangen?'],
-      };
-      setMessages((prev) => [...prev, fallbackMessage]);
+      setTutorErrorMessage('The conversation tutor is unavailable right now. Your message is still here. You can practise with the prompts, listen to existing examples, or try sending a message again.');
     }
   };
 
   // Generate End of Session Summary
   const fetchSessionSummary = async (conversationMessages?: Message[]) => {
+    if (summaryLoading) return;
+    const requestEpoch = conversationEpoch.current;
     const listToSummarize = conversationMessages || messages;
-    if (listToSummarize.length <= 1) return;
+    if (listToSummarize.length <= 1) {
+      setTutorErrorMessage('Send a German sentence to begin. Your session review will be available after you have practised.');
+      return;
+    }
 
     setShowRecapModal(true);
+    setSessionSummary(null);
     setSummaryLoading(true);
 
     try {
@@ -558,7 +620,7 @@ export default function App() {
         content: m.text,
       }));
 
-      const res = await fetch('/api/session-summary', {
+      const res = await fetchLearning('/api/session-summary', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -572,18 +634,26 @@ export default function App() {
       }
 
       const summaryData = await res.json();
+      if (requestEpoch !== conversationEpoch.current) return;
       setSessionSummary(summaryData);
-      achievementService.recordSpeakingSession();
+      if (reviewedEpoch.current !== requestEpoch) {
+        achievementService.recordSpeakingSession();
+        reviewedEpoch.current = requestEpoch;
+      }
     } catch (err) {
+      if (requestEpoch !== conversationEpoch.current) return;
       console.error('Failed to get session recap:', err);
+      setShowRecapModal(false);
+      setTutorErrorMessage('Your conversation is still here, but the review could not be generated. Please try again later.');
     } finally {
-      setSummaryLoading(false);
+      if (requestEpoch === conversationEpoch.current) setSummaryLoading(false);
     }
   };
 
   const handleRestartSession = () => {
     setMessages([]);
     setTotalCorrectionsCount(0);
+    setTutorErrorMessage(null);
     startScenario(currentScenario);
   };
 
@@ -598,238 +668,22 @@ export default function App() {
       : 'idle';
 
   return (
-    <div
-      id="german-tutor-app"
-      className="flex flex-col h-[100dvh] w-full bg-stone-100 dark:bg-stone-950 text-stone-900 dark:text-stone-100 font-sans select-none overflow-hidden"
-    >
-      {/* Top Navigation Bar */}
-      <header
-        id="app-header"
-        className="shrink-0 h-14 sm:h-16 border-b border-stone-200/80 dark:border-stone-800 bg-white/95 dark:bg-stone-900/95 backdrop-blur-md px-3 sm:px-6 flex items-center justify-between z-20 gap-2"
-      >
-        <button
-          id="app-logo-home-btn"
-          onClick={() => {
-            speechService.cancelSpeech();
-            setActiveActivity('dashboard');
-          }}
-          className="flex items-center gap-2 sm:gap-3 shrink-0 text-left hover:opacity-90 transition-opacity cursor-pointer"
-        >
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-amber-700 text-white flex items-center justify-center font-bold text-sm sm:text-base shadow-xs shrink-0">
-            DE
-          </div>
-          <div>
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <h1 className="text-sm sm:text-base font-bold text-stone-900 dark:text-stone-100 tracking-tight">
-                <span className="hidden xs:inline">LinguaWelle</span>
-                <span className="xs:hidden">LinguaWelle</span>
-              </h1>
-            </div>
-            <p className="text-[11px] text-stone-500 dark:text-stone-400 hidden sm:block">
-              Spoken German Tutor &amp; Multi-Level Curriculum (A1–B2)
-            </p>
-          </div>
-        </button>
-
-        {/* Global CEFR Level Selector */}
-        <div className="flex items-center shrink-0">
-          <LevelSelector
-            currentLevel={currentLevel}
-            onSelectLevel={handleLevelChange}
-            disabled={isProcessing}
-          />
-        </div>
-
-        {/* Global Search Button in Header */}
-        <button
-          id="header-global-search-btn"
-          onClick={() => setShowGlobalSearchModal(true)}
-          className="min-h-[36px] px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl text-xs font-semibold bg-stone-100 dark:bg-stone-800 hover:bg-amber-100/70 dark:hover:bg-amber-950/40 border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-300 hover:text-amber-900 dark:hover:text-amber-200 transition-all flex items-center gap-1.5 shrink-0 active:scale-95 shadow-2xs group cursor-pointer"
-          title="Search German words, grammar rules, exercises (Ctrl+K or /)"
-          aria-label="Search German Content"
-        >
-          <Search className="w-3.5 h-3.5 text-stone-400 group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors shrink-0" />
-          <span className="hidden xl:inline text-stone-500 dark:text-stone-400">Search words, grammar...</span>
-          <span className="xl:hidden hidden sm:inline">Search</span>
-          <span className="sm:hidden text-xs">Search</span>
-          <kbd className="hidden sm:inline-block px-1.5 py-0.2 rounded text-[10px] font-mono bg-stone-200 dark:bg-stone-700 text-stone-500 dark:text-stone-400 border border-stone-300 dark:border-stone-600">
-            ⌘K
-          </kbd>
-        </button>
-
-        <div className="flex items-center gap-1 sm:gap-2">
-          {/* Audio speed toggle (Normal 1.0x vs Slow 0.8x) */}
-          <button
-            id="speech-speed-toggle-btn"
-            onClick={() => setSpeechSpeed((prev) => (prev > 0.85 ? 0.8 : 0.95))}
-            className={`min-h-[36px] px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1 shrink-0 active:scale-95 ${
-              speechSpeed <= 0.85
-                ? 'bg-amber-100 dark:bg-amber-950/60 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200'
-                : 'bg-stone-50 dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300'
-            }`}
-            title="Toggle tutor speech speed (0.8x for clearer pronunciation)"
-            aria-label="Toggle tutor speech speed"
-          >
-            <span className="hidden sm:inline">
-              {speechSpeed <= 0.85 ? 'Slow (0.8x)' : 'Normal (1.0x)'}
-            </span>
-            <span className="sm:hidden font-mono">
-              {speechSpeed <= 0.85 ? '0.8x' : '1.0x'}
-            </span>
-          </button>
-
-          {/* Hands-free Auto-Mic toggle (Available on all devices) */}
-          <button
-            id="handsfree-mode-toggle-btn"
-            onClick={() => setHandsFreeMode((prev) => !prev)}
-            className={`min-h-[36px] px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1 shrink-0 active:scale-95 ${
-              handsFreeMode
-                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
-                : 'bg-stone-50 dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-400'
-            }`}
-            title="Auto-activate microphone after tutor finishes speaking"
-            aria-label="Toggle hands-free conversation"
-          >
-            <Radio
-              className={`w-3.5 h-3.5 ${
-                handsFreeMode ? 'text-emerald-600 animate-pulse' : ''
-              }`}
-            />
-            <span className="hidden md:inline">Hands-Free {handsFreeMode ? 'ON' : 'OFF'}</span>
-            <span className="md:hidden text-[11px]">{handsFreeMode ? 'Auto' : 'Push'}</span>
-          </button>
-
-          {/* Pronunciation Lab Button */}
-          <button
-            id="open-pronunciation-lab-btn"
-            onClick={() => setShowPronunciationModal(true)}
-            className="min-h-[36px] px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-xs font-medium bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-750 transition-colors flex items-center gap-1 shrink-0 active:scale-95"
-            title="Open German Pronunciation Lab (ch, r, ü, ö, ä)"
-            aria-label="Open Pronunciation Lab"
-          >
-            <span className="font-bold text-amber-700 dark:text-amber-400">Ä/Ü</span>
-            <span className="hidden sm:inline">Phonetics</span>
-          </button>
-
-          {/* Streak & Milestones Quick Badge */}
-          <button
-            id="header-milestones-btn"
-            onClick={() => {
-              setActiveActivity('dashboard');
-              setTimeout(() => {
-                document.getElementById('milestones-progress-section')?.scrollIntoView({ behavior: 'smooth' });
-              }, 120);
-            }}
-            className="min-h-[36px] px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl text-xs font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-800/60 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors flex items-center gap-1.5 shadow-2xs shrink-0 active:scale-95"
-            title="View your learning milestones and streak progress"
-            aria-label="View Milestones and Streak"
-          >
-            <Flame className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-            <span>{milestoneStats.currentStreakDays}d Streak</span>
-            <span className="hidden sm:inline text-amber-700/80 dark:text-amber-400/80 font-normal">
-              • {milestoneStats.unlockedMilestonesCount}/{milestoneStats.totalMilestonesCount}
-            </span>
-          </button>
-
-          {/* End Session Review Button */}
-          <button
-            id="open-session-recap-btn"
-            onClick={() => fetchSessionSummary()}
-            className="min-h-[36px] px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl text-xs font-semibold bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 hover:bg-stone-800 dark:hover:bg-stone-200 transition-colors flex items-center gap-1.5 shadow-xs shrink-0 active:scale-95"
-            title="End session and view written review"
-            aria-label="End session and review"
-          >
-            <Award className="w-3.5 h-3.5 text-amber-400 dark:text-amber-600 shrink-0" />
-            <span className="hidden sm:inline">End Session &amp; Recap</span>
-            <span className="sm:hidden">Recap</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Activity Navigation Bar */}
-      <nav
-        id="activity-navigation-bar"
-        className="shrink-0 bg-stone-50 dark:bg-stone-900/90 border-b border-stone-200 dark:border-stone-800 px-3 sm:px-6 py-1.5 flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar shadow-2xs"
-        aria-label="Learning Modules"
-      >
-        {[
-          { id: 'daily-adaptive', label: 'Daily Adaptive Practice', deLabel: 'Tagestraining', icon: Award },
-          { id: 'dashboard', label: 'Home', deLabel: 'Startseite', icon: Home },
-          { id: 'curriculum', label: 'Curriculum', deLabel: 'Lehrplan', icon: Compass },
-          { id: 'vocabulary', label: 'Vocabulary', deLabel: 'Wortschatz', icon: BookOpen },
-          { id: 'grammar', label: 'Grammar', deLabel: 'Grammatik', icon: Sliders },
-          { id: 'reading', label: 'Reading', deLabel: 'Lesen', icon: FileText },
-          { id: 'writing', label: 'Writing', deLabel: 'Schreiben', icon: PenTool },
-          { id: 'listening', label: 'Listening', deLabel: 'Hören', icon: Headphones },
-          { id: 'dialogue', label: 'Conversation', deLabel: 'Sprechen', icon: MessageSquare },
-          { id: 'exercises', label: 'Exercises', deLabel: 'Übungen', icon: CheckCircle2 },
-          {
-            id: 'revision',
-            label: 'Weak Points',
-            deLabel: 'Wiederholung',
-            icon: RotateCcw,
-            badge: unmasteredMistakesCount,
-          },
-          { id: 'test', label: 'Level Test', deLabel: 'Einstufung', icon: Award },
-        ].map((act) => {
-          const Icon = act.icon;
-          const isActive = activeActivity === act.id;
-          return (
-            <button
-              key={act.id}
-              id={`activity-tab-${act.id}`}
-              onClick={() => {
-                speechService.cancelSpeech();
-                setActiveActivity(act.id as ActivityType);
-              }}
-              className={`min-h-[34px] px-2.5 sm:px-3 py-1 rounded-xl text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition-all shrink-0 active:scale-95 ${
-                isActive
-                  ? 'bg-amber-700 text-white shadow-xs'
-                  : 'text-stone-600 dark:text-stone-400 hover:bg-stone-200/70 dark:hover:bg-stone-800 hover:text-stone-900 dark:hover:text-stone-100'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{act.deLabel}</span>
-              <span className="hidden md:inline text-[11px] opacity-85">({act.label})</span>
-              {act.badge !== undefined && act.badge > 0 && (
-                <span
-                  className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                    isActive
-                      ? 'bg-white text-amber-800'
-                      : 'bg-rose-500 text-white dark:bg-rose-600'
-                  }`}
-                  title={`${act.badge} active weak point${act.badge > 1 ? 's' : ''} to practice`}
-                >
-                  {act.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </nav>
-
+    <AppShell activity={activeActivity} level={currentLevel} onNavigate={navigate} onLevelChange={handleLevelChange} onSearch={() => setShowGlobalSearchModal(true)}>
+      <LearningErrorBoundary key={activeActivity} onHome={() => navigate('dashboard')}>
+      <Suspense fallback={<div className="flex-1 grid place-items-center p-8 text-sm text-stone-600" role="status">Opening your study space…</div>}>
       {/* Main Content Area based on Active Activity */}
-      {activeActivity === 'daily-adaptive' && <div className="flex-1 overflow-y-auto"><DailyAdaptiveView key={currentLevel} level={currentLevel}/></div>}
+      {activeActivity === 'daily-adaptive' && <div className="min-h-0 min-w-0 flex-1 overflow-y-auto"><DailyAdaptiveView key={currentLevel} level={currentLevel}/></div>}
       {activeActivity === 'dashboard' && (
-        <div className="flex-1 overflow-y-auto">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
           <HomeDashboardView
             currentLevel={currentLevel}
+            lastActivity={lastActivity}
             onSelectLevel={handleLevelChange}
             onOpenSearch={() => setShowGlobalSearchModal(true)}
-            onNavigateActivity={(act, params) => {
-              speechService.cancelSpeech();
-              if (params?.topicId) {
-                setCurriculumTopicId(params.topicId);
-              }
-              if (params?.level) {
-                handleLevelChange(params.level);
-              }
-              setActiveActivity(act as ActivityType);
-            }}
+            onNavigateActivity={handleNavigateActivity}
             onStartTodayPractice={() => setShowDailyPracticeModal(true)}
             onStartSpecificPracticeItem={(item) => {
-              speechService.cancelSpeech();
-              setActiveActivity(item.activityType as ActivityType);
+              handleNavigateActivity(item.targetModule);
             }}
           />
         </div>
@@ -837,12 +691,24 @@ export default function App() {
 
       {activeActivity === 'dialogue' && (
         <>
+          <section className="lw-speaking-intro">
+            <div><p className="lw-eyebrow">A little conversation goes a long way</p><h1 className="lw-section-title">Let’s speak German.</h1><p>Choose a situation, then tap a reply, type, or use your microphone.</p></div>
+            <details className="lw-speaking-settings"><summary>Voice &amp; study tools</summary><div className="lw-speaking-options">
+              <label>Speaking speed<select className="lw-input" value={speechSpeed} onChange={event => setSpeechSpeed(Number(event.target.value))}><option value={0.7}>Slow</option><option value={0.92}>Natural</option><option value={1.1}>Brisk</option></select></label>
+              <label className="lw-check-label"><input type="checkbox" checked={handsFreeMode} onChange={event => setHandsFreeMode(event.target.checked)}/>Start microphone after tutor replies</label>
+              <label className="lw-check-label"><input type="checkbox" checked={autoSpeakTutor} onChange={event => setAutoSpeakTutor(event.target.checked)}/>Read tutor replies aloud</label>
+              <button className="lw-button-secondary" onClick={() => setShowPronunciationModal(true)}>Pronunciation guide</button>
+              <button className="lw-button-secondary" onClick={() => fetchSessionSummary()}>Session review</button>
+              <button className="lw-button-secondary" disabled={isProcessing} onClick={handleRestartSession}>Start a new conversation</button>
+            </div></details>
+          </section>
+          {tutorErrorMessage && <div role="status" className="lw-alert mx-4 my-2 flex items-start gap-3"><AlertCircle className="shrink-0" size={18}/><p className="flex-1">{tutorErrorMessage}</p><button className="lw-icon-button" aria-label="Dismiss conversation notice" onClick={() => setTutorErrorMessage(null)}><X size={16}/></button></div>}
           {/* Subheader: Scenarios & Mode Bar */}
           <div
             id="scenario-bar-container"
-            className="shrink-0 bg-white/80 dark:bg-stone-900/70 border-b border-stone-200/60 dark:border-stone-800/80 px-3 sm:px-6 py-1.5 sm:py-2 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar"
+            className="shrink-0 bg-white/80 dark:bg-stone-900/70 border-b border-stone-200/60 dark:border-stone-800/80 px-3 sm:px-6 py-1.5 sm:py-2 flex items-start justify-between gap-2 max-h-36 overflow-y-auto"
           >
-            <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
+            <div className="flex items-start gap-1.5 min-w-0 flex-1">
               <span className="text-stone-400 dark:text-stone-500 font-bold uppercase tracking-wider text-[10px] hidden xs:inline shrink-0">
                 Situation:
               </span>
@@ -879,9 +745,10 @@ export default function App() {
       )}
 
       {/* Conversation Message Feed */}
-      <main
+      <section
+        aria-label="Conversation messages"
         id="conversation-feed"
-        className="flex-1 overflow-y-auto p-3 sm:p-6 space-y-3 sm:space-y-4 max-w-4xl w-full mx-auto overscroll-contain"
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 sm:p-6 space-y-3 sm:space-y-4 max-w-4xl w-full mx-auto overscroll-contain"
       >
         {messages.map((message) => {
           const isTutor = message.role === 'model';
@@ -901,7 +768,7 @@ export default function App() {
                 }`}
                 style={
                   !isTutor
-                    ? { backgroundColor: '#8a4b16' }
+                    ? { backgroundColor: '#78618a' }
                     : undefined
                 }
               >
@@ -1066,7 +933,7 @@ export default function App() {
         )}
 
         <div ref={messagesEndRef} />
-      </main>
+      </section>
 
       {/* Bottom Voice & Text Dock */}
       <footer
@@ -1203,80 +1070,77 @@ export default function App() {
 
       {/* Level-Specific Learning Modules */}
       {activeActivity === 'curriculum' && (
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full">
           <CurriculumView
             currentLevel={currentLevel}
             onSelectLevel={handleLevelChange}
-            onNavigateActivity={(act, params) => {
-              speechService.cancelSpeech();
-              if (params?.topicId) {
-                setCurriculumTopicId(params.topicId);
-              }
-              if (params?.level) {
-                handleLevelChange(params.level);
-              }
-              setActiveActivity(act as ActivityType);
-            }}
+            onNavigateActivity={handleNavigateActivity}
           />
         </div>
       )}
       {activeActivity === 'vocabulary' && (
-        <div className="flex-1 overflow-y-auto">
-          <VocabularyView currentLevel={currentLevel} />
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <VocabularyView key={currentLevel} currentLevel={currentLevel} />
         </div>
       )}
       {activeActivity === 'grammar' && (
-        <div className="flex-1 overflow-y-auto">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
           <GrammarView
+            key={currentLevel}
             currentLevel={currentLevel}
-            onNavigateActivity={(act) => setActiveActivity(act as ActivityType)}
+            initialTopicId={curriculumTopicId}
+            onNavigateActivity={handleNavigateActivity}
           />
         </div>
       )}
       {activeActivity === 'reading' && (
-        <div className="flex-1 overflow-y-auto">
-          <ReadingView currentLevel={currentLevel} />
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <ReadingView key={currentLevel} currentLevel={currentLevel} />
         </div>
       )}
       {activeActivity === 'writing' && (
-        <div className="flex-1 overflow-y-auto">
-          <WritingView currentLevel={currentLevel} />
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <WritingView key={currentLevel} currentLevel={currentLevel} />
         </div>
       )}
       {activeActivity === 'listening' && (
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full">
           <ListeningView
+            key={currentLevel}
             currentLevel={currentLevel}
             selectedTopicId={curriculumTopicId}
-            onNavigateActivity={(act) => {
-              speechService.cancelSpeech();
-              setActiveActivity(act as ActivityType);
-            }}
+            onNavigateActivity={handleNavigateActivity}
           />
         </div>
       )}
       {activeActivity === 'exercises' && (
-        <div className="flex-1 overflow-y-auto">
-          <ExercisesView currentLevel={currentLevel} />
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <ExercisesView key={currentLevel} currentLevel={currentLevel} />
         </div>
       )}
       {activeActivity === 'revision' && (
-        <div className="flex-1 overflow-y-auto">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
           <TargetedRevisionView
+            key={currentLevel}
             currentLevel={currentLevel}
-            onNavigateActivity={(act) => setActiveActivity(act as ActivityType)}
+            onNavigateActivity={handleNavigateActivity}
           />
         </div>
       )}
       {activeActivity === 'test' && (
-        <div className="flex-1 overflow-y-auto">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
           <LevelTestView
+            key={currentLevel}
             currentLevel={currentLevel}
             onAdvanceLevel={handleLevelChange}
           />
         </div>
       )}
 
+      {activeActivity === 'progress' && <div className="min-h-0 min-w-0 flex-1 overflow-y-auto"><ProgressView currentLevel={currentLevel} onNavigateActivity={handleNavigateActivity}/></div>}
+
+      </Suspense>
+      </LearningErrorBoundary>
       {/* Modals */}
       <PronunciationGuideModal
         isOpen={showPronunciationModal}
@@ -1314,10 +1178,7 @@ export default function App() {
         isOpen={showDailyPracticeModal}
         currentLevel={currentLevel}
         onClose={() => setShowDailyPracticeModal(false)}
-        onLaunchActivity={(activityType) => {
-          speechService.cancelSpeech();
-          setActiveActivity(activityType as ActivityType);
-        }}
+        onLaunchActivity={handleNavigateActivity}
       />
 
       {/* Global Search Modal */}
@@ -1325,17 +1186,8 @@ export default function App() {
         isOpen={showGlobalSearchModal}
         onClose={() => setShowGlobalSearchModal(false)}
         currentLevel={currentLevel}
-        onNavigateActivity={(act, params) => {
-          speechService.cancelSpeech();
-          if (params?.level) {
-            handleLevelChange(params.level);
-          }
-          if (params?.topicId) {
-            setCurriculumTopicId(params.topicId);
-          }
-          setActiveActivity(act as ActivityType);
-        }}
+        onNavigateActivity={handleNavigateActivity}
       />
-    </div>
+    </AppShell>
   );
 }

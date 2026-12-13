@@ -7,6 +7,8 @@ import {
   WeaknessStatus,
 } from '../types.ts';
 import { weaknessAnalysisService } from './weaknessAnalysisService.ts';
+import { REVISION_EXAMPLES, isUnattemptedExampleMistake } from '../data/revisionExamples.ts';
+export { isUnattemptedExampleMistake };
 
 const STORAGE_KEY = 'deutsch_tracked_mistakes_v2';
 const WEAKNESSES_STORAGE_KEY = 'deutsch_learning_weaknesses_v2';
@@ -31,79 +33,13 @@ export class MistakeStorageService {
       const existing = localStorage.getItem(STORAGE_KEY);
       let mistakes: TrackedMistake[] = [];
 
-      if (!existing || JSON.parse(existing).length === 0) {
-        // Seed initial diagnosed mistakes so learners immediately see underlying weakness detection in action
-        mistakes = [
-          {
-            id: 'init-mistake-mit-dative',
-            activityType: 'schreiben',
-            category: 'preposition',
-            concept: 'Dative preposition "mit"',
-            userMistake: 'Ich fahre jeden Morgen mit den Bus zur Arbeit.',
-            correction: 'Ich fahre jeden Morgen mit dem Bus zur Arbeit.',
-            explanationEnglish:
-              'The preposition "mit" ALWAYS triggers the Dative case. Masculine "der Bus" changes to "dem Bus".',
-            level: 'A2',
-            timestamp: new Date(Date.now() - 3600000 * 4).toISOString(),
-            consecutiveCorrect: 0,
-            timesIncorrect: 2,
-            masteryStatus: 'struggling',
-            sourceContext: 'Ich fahre jeden Morgen mit den Bus zur Arbeit.',
-            weaknessKey: 'preposition_dative_mit',
-            weaknessTitle: 'Dative after certain prepositions, especially mit',
-            weaknessProblemArea: 'prepositions',
-            weaknessStatus: 'recurring_weakness',
-            weaknessPatternExplanation:
-              'Persistent tendency to use Akkusativ ("den") instead of Dativ ("dem") after the dative-only preposition "mit". In German, "mit" ALWAYS demands the dative case (dem/der/den).',
-          },
-          {
-            id: 'init-mistake-v2-inversion',
-            activityType: 'satzbildung',
-            category: 'word-order',
-            concept: 'Verb position in main clauses (V2)',
-            userMistake: 'Gestern ich habe meine Großeltern in München besucht.',
-            correction: 'Gestern habe ich meine Großeltern in München besucht.',
-            explanationEnglish:
-              'In German main clauses, the conjugated verb must occupy position 2. When a temporal adverb like "Gestern" starts the sentence, the verb and subject invert.',
-            level: 'A2',
-            timestamp: new Date(Date.now() - 3600000 * 8).toISOString(),
-            consecutiveCorrect: 1,
-            timesIncorrect: 2,
-            masteryStatus: 'learning',
-            sourceContext: 'Gestern ich habe meine Großeltern in München besucht.',
-            weaknessKey: 'verb_position_v2_main_clause',
-            weaknessTitle: 'Verb-Second (V2) position in main clauses',
-            weaknessProblemArea: 'verb-position',
-            weaknessStatus: 'recurring_weakness',
-            weaknessPatternExplanation:
-              'Placing the subject immediately before the verb after an initial adverbial phrase. German syntax strictly requires the conjugated verb in the second position (V2 rule).',
-          },
-          {
-            id: 'init-mistake-akkusativ-direct-object',
-            activityType: 'wortschatz',
-            category: 'case-endings',
-            concept: 'Akkusativ direct object',
-            userMistake: 'Ich suche der Schlüssel für meine Haustür.',
-            correction: 'Ich suche den Schlüssel für meine Haustür.',
-            explanationEnglish:
-              'The direct object of "suchen" requires the Akkusativ case. The masculine article changes from "der" to "den".',
-            level: 'A1',
-            timestamp: new Date(Date.now() - 3600000 * 24).toISOString(),
-            consecutiveCorrect: 0,
-            timesIncorrect: 1,
-            masteryStatus: 'struggling',
-            sourceContext: 'Ich suche der Schlüssel für meine Haustür.',
-            weaknessKey: 'case_akkusativ_direct_object',
-            weaknessTitle: 'Akkusativ case for direct objects (den / einen)',
-            weaknessProblemArea: 'akkusativ-vs-dativ',
-            weaknessStatus: 'accidental',
-            weaknessPatternExplanation:
-              'Using nominative "der" instead of accusative "den" for direct objects of transitive verbs. Masculine nouns in the accusative case change from "der" to "den".',
-          },
-        ];
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(mistakes));
+      if (!existing) {
+        // A new learner has not made any mistakes yet. Examples live in revisionExamples.ts.
+        localStorage.setItem(STORAGE_KEY, '[]');
       } else {
-        mistakes = JSON.parse(existing) as TrackedMistake[];
+        const parsed = JSON.parse(existing);
+        if (!Array.isArray(parsed)) return;
+        mistakes = parsed as TrackedMistake[];
         let updated = false;
         mistakes.forEach((m) => {
           if (!m.weaknessKey || !m.weaknessTitle) {
@@ -145,7 +81,8 @@ export class MistakeStorageService {
     try {
       const data = localStorage.getItem(STORAGE_KEY);
       if (!data) return [];
-      return JSON.parse(data) as TrackedMistake[];
+      const parsed = JSON.parse(data);
+      return Array.isArray(parsed) ? parsed : [];
     } catch (e) {
       console.error('Failed to parse tracked mistakes from storage:', e);
       return [];
@@ -162,11 +99,35 @@ export class MistakeStorageService {
     }
   }
 
+  /** Actual attempts only. Keep the original raw records intact for existing users. */
+  public getLearnerMistakes(): TrackedMistake[] {
+    const weaknesses = this.readStoredWeaknesses();
+    return this.getAllMistakes().filter(mistake => !isUnattemptedExampleMistake(mistake)
+      || weaknesses.some(weakness => weakness.lastPracticedAt && weakness.associatedMistakeIds?.includes(mistake.id)));
+  }
+
+  public getExampleMistakes(): TrackedMistake[] {
+    return REVISION_EXAMPLES.map(example => ({ ...example }));
+  }
+
+  private readStoredWeaknesses(): UnderlyingLearningWeakness[] {
+    if (typeof window === 'undefined') return [];
+    try {
+      const parsed = JSON.parse(localStorage.getItem(WEAKNESSES_STORAGE_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch { return []; }
+  }
+
+  private isUntouchedExampleWeakness(weakness: UnderlyingLearningWeakness): boolean {
+    if (weakness.lastPracticedAt || !weakness.associatedMistakeIds?.length) return false;
+    const exampleIds = new Set(this.getAllMistakes().filter(isUnattemptedExampleMistake).map(mistake => mistake.id));
+    return weakness.associatedMistakeIds.every(id => exampleIds.has(id));
+  }
+
   public getAllWeaknesses(level?: CEFRLevel): UnderlyingLearningWeakness[] {
     if (typeof window === 'undefined') return [];
     try {
-      const data = localStorage.getItem(WEAKNESSES_STORAGE_KEY);
-      const list = data ? (JSON.parse(data) as UnderlyingLearningWeakness[]) : [];
+      const list = this.readStoredWeaknesses().filter(weakness => !this.isUntouchedExampleWeakness(weakness));
       if (!level) return list;
       return list.filter((w) => w.level === level);
     } catch (e) {
@@ -178,7 +139,11 @@ export class MistakeStorageService {
   public saveAllWeaknesses(weaknesses: UnderlyingLearningWeakness[]): void {
     if (typeof window === 'undefined') return;
     try {
-      localStorage.setItem(WEAKNESSES_STORAGE_KEY, JSON.stringify(weaknesses));
+      // Untouched teaching examples from older versions stay stored, but do not count
+      // as personal weaknesses. Updating real progress must not delete those records.
+      const exampleRecords = this.readStoredWeaknesses().filter(weakness =>
+        this.isUntouchedExampleWeakness(weakness) && !weaknesses.some(item => item.id === weakness.id));
+      localStorage.setItem(WEAKNESSES_STORAGE_KEY, JSON.stringify([...weaknesses, ...exampleRecords]));
       this.notifySubscribers();
     } catch (e) {
       console.error('Failed to save weaknesses to storage:', e);
@@ -202,11 +167,11 @@ export class MistakeStorageService {
   }
 
   public getMistakesByLevel(level: CEFRLevel): TrackedMistake[] {
-    return this.getAllMistakes().filter((m) => m.level === level);
+    return this.getLearnerMistakes().filter((m) => m.level === level);
   }
 
   public getUnmasteredMistakes(level?: CEFRLevel): TrackedMistake[] {
-    const all = this.getAllMistakes();
+    const all = this.getLearnerMistakes();
     const filtered = level ? all.filter((m) => m.level === level) : all;
     return filtered.filter((m) => m.masteryStatus !== 'mastered');
   }
@@ -215,7 +180,8 @@ export class MistakeStorageService {
    * Rebuild or sync weaknesses from existing mistake records.
    */
   private rebuildWeaknessesFromMistakes(): void {
-    const mistakes = this.getAllMistakes();
+    const mistakes = this.getLearnerMistakes();
+    const previous = this.readStoredWeaknesses();
     const map = new Map<string, UnderlyingLearningWeakness>();
 
     mistakes.forEach((m) => {
@@ -281,6 +247,17 @@ export class MistakeStorageService {
       }
     });
 
+    // Preserve real revision work that may have been recorded against a weakness directly.
+    for (const weakness of map.values()) {
+      const saved = previous.find(item => item.id === weakness.id);
+      if (saved?.lastPracticedAt && (!weakness.lastPracticedAt || saved.lastPracticedAt >= weakness.lastPracticedAt)
+        && saved.lastPracticedAt >= weakness.lastMistakeAt) {
+        weakness.lastPracticedAt = saved.lastPracticedAt;
+        weakness.consecutiveCorrect = saved.consecutiveCorrect;
+        weakness.status = saved.status;
+        weakness.drillPriority = saved.drillPriority;
+      }
+    }
     this.saveAllWeaknesses(Array.from(map.values()));
   }
 
@@ -316,7 +293,7 @@ export class MistakeStorageService {
 
     // 2. Check if an existing mistake matches the same concept/correction at this level
     const existingIndex = mistakes.findIndex((m) => {
-      if (m.level !== data.level) return false;
+      if (m.level !== data.level || isUnattemptedExampleMistake(m)) return false;
       const matchConcept = m.concept.trim().toLowerCase() === cleanConcept;
       const matchCorrection = m.correction.trim().toLowerCase() === cleanCorrection;
       return matchConcept || matchCorrection;
@@ -558,7 +535,7 @@ export class MistakeStorageService {
     options: { includeMastered?: boolean; limit?: number } = {}
   ): TrackedMistake[] {
     const { includeMastered = false, limit = 10 } = options;
-    const all = this.getAllMistakes();
+    const all = this.getLearnerMistakes();
 
     const filtered = level ? all.filter((m) => m.level === level) : all;
 
@@ -585,7 +562,7 @@ export class MistakeStorageService {
   }
 
   public getStats(level?: CEFRLevel) {
-    const list = level ? this.getMistakesByLevel(level) : this.getAllMistakes();
+    const list = level ? this.getMistakesByLevel(level) : this.getLearnerMistakes();
     const struggling = list.filter((m) => m.masteryStatus === 'struggling').length;
     const learning = list.filter((m) => m.masteryStatus === 'learning').length;
     const mastered = list.filter((m) => m.masteryStatus === 'mastered').length;

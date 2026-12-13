@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog.ts';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Sparkles,
@@ -44,6 +45,17 @@ export const DailyPracticeModal: React.FC<DailyPracticeModalProps> = ({
     return firstIncomplete >= 0 ? firstIncomplete : 0;
   });
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const updated = dailyPracticeService.getPlan(currentLevel);
+    setPlan(updated);
+    const next = updated.items.findIndex(item => !updated.completedItemIds.includes(item.id));
+    setCurrentIndex(next >= 0 ? next : 0);
+    return dailyPracticeService.subscribe(() => setPlan(dailyPracticeService.getPlan(currentLevel)));
+  }, [isOpen, currentLevel]);
+
+  useAccessibleDialog(isOpen, onClose, 'daily-practice-modal-content', true);
+
   if (!isOpen) return null;
 
   const currentItem = plan.items[currentIndex];
@@ -88,7 +100,10 @@ export const DailyPracticeModal: React.FC<DailyPracticeModalProps> = ({
     >
       <div
         id="daily-practice-modal-content"
-        className="w-full max-w-xl bg-white dark:bg-stone-900 rounded-3xl border border-stone-200 dark:border-stone-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Today’s study plan"
+        className="w-full max-w-xl bg-white dark:bg-stone-900 rounded-3xl border border-stone-200 dark:border-stone-800 shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]"
       >
         {/* Modal Header */}
         <div className="p-5 sm:p-6 border-b border-stone-100 dark:border-stone-800 flex items-center justify-between gap-4 bg-stone-50/50 dark:bg-stone-850/50">
@@ -98,16 +113,17 @@ export const DailyPracticeModal: React.FC<DailyPracticeModalProps> = ({
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-bold text-stone-900 dark:text-stone-100">
-                Today's Daily Practice
+                Today’s study plan
               </h2>
               <p className="text-xs text-stone-500 dark:text-stone-400">
-                Calibrated for your {currentLevel} learning path
+                A manageable next step at {currentLevel}
               </p>
             </div>
           </div>
 
           <button
             id="close-daily-practice-modal-btn"
+            aria-label="Close study plan"
             onClick={onClose}
             className="p-2 rounded-xl text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
           >
@@ -126,7 +142,9 @@ export const DailyPracticeModal: React.FC<DailyPracticeModalProps> = ({
                 <button
                   key={item.id}
                   onClick={() => setCurrentIndex(idx)}
-                  className={`flex-1 h-2 rounded-full transition-all ${
+                  aria-label={`Step ${idx + 1}: ${item.title}${isDone ? ", completed" : ""}`}
+                  aria-current={isCurrent ? "step" : undefined}
+                  className={`flex-1 min-h-3 rounded-full transition-all ${
                     isDone
                       ? 'bg-emerald-500'
                       : isCurrent
@@ -150,7 +168,7 @@ export const DailyPracticeModal: React.FC<DailyPracticeModalProps> = ({
                   Ausgezeichnet! Today's Practice Complete!
                 </h3>
                 <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-400 max-w-sm mx-auto">
-                  You have successfully completed all recommended activities for today. Your progress and vocabulary retention have been updated!
+                  You checked off every activity in today’s plan. Your exercise answers and vocabulary reviews keep their own progress records.
                 </p>
               </div>
 
@@ -207,7 +225,7 @@ export const DailyPracticeModal: React.FC<DailyPracticeModalProps> = ({
                 {/* AI Rationale */}
                 <div className="p-3 rounded-xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-750 text-xs text-stone-600 dark:text-stone-400">
                   <span className="font-bold text-amber-700 dark:text-amber-400 block mb-0.5">
-                    Why the AI recommended this:
+                    Why this is in your plan:
                   </span>
                   {currentItem.reason}
                 </div>
@@ -234,7 +252,7 @@ export const DailyPracticeModal: React.FC<DailyPracticeModalProps> = ({
                     className="min-h-[44px] px-4 py-2 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-700 dark:text-stone-300 text-xs font-semibold transition-colors flex items-center gap-1.5"
                   >
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>Done</span>
+                    <span>Mark as done</span>
                   </button>
 
                   {currentIndex < plan.items.length - 1 && (

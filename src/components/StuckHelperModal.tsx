@@ -1,3 +1,5 @@
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog.ts';
+import { fetchLearning } from '../services/moduleRequest.ts';
 import React, { useState } from 'react';
 import {
   HelpCircle,
@@ -38,6 +40,8 @@ export const StuckHelperModal: React.FC<StuckHelperModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
 
+  useAccessibleDialog(isOpen, onClose, 'stuck-helper-card', true);
+
   if (!isOpen) return null;
 
   const quickIdeas = [
@@ -55,7 +59,7 @@ export const StuckHelperModal: React.FC<StuckHelperModalProps> = ({
     setError(null);
 
     try {
-      const res = await fetch('/api/help-phrase', {
+      const res = await fetchLearning('/api/help-phrase', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -96,6 +100,9 @@ export const StuckHelperModal: React.FC<StuckHelperModalProps> = ({
     >
       <div
         id="stuck-helper-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Help me find a German phrase"
         className="relative w-full max-w-xl bg-white dark:bg-stone-900 rounded-t-3xl sm:rounded-2xl shadow-2xl border-t sm:border border-stone-200 dark:border-stone-800 overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[85vh] animate-in fade-in slide-in-from-bottom-4 duration-200"
         onClick={(e) => e.stopPropagation()}
       >

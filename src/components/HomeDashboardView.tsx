@@ -1,36 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  Sparkles,
-  BookOpen,
-  Sliders,
-  FileText,
-  PenTool,
-  MessageSquare,
-  Award,
-  RotateCcw,
-  CheckCircle2,
-  Clock,
-  ArrowRight,
-  TrendingUp,
-  AlertCircle,
-  Play,
-  Flame,
-  Layers,
-  ChevronRight,
-  RefreshCw,
-  Compass,
-  Headphones,
-  Zap,
-  Search,
+  ArrowRight, BookOpen, Check, CheckCircle2, ChevronRight, Clock3,
+  Compass, Flower2, Headphones, Layers3, MessageCircle, NotebookPen,
+  Sparkles, Sprout, TrendingUp, Waves,
 } from 'lucide-react';
-import { CEFRLevel, DailyPracticePlan, DailyPracticeItem, TrackedMistake, ExerciseProgressRecord, CurriculumLevelProgress } from '../types.ts';
-import { CEFR_LEVELS } from '../data/levels.ts';
+import type { CEFRLevel, DailyPracticeItem } from '../types.ts';
 import { dailyPracticeService } from '../services/dailyPracticeService.ts';
-import { mistakeStorage } from '../services/mistakeStorage.ts';
-import { flashcardStorage } from '../services/flashcardStorage.ts';
-import { exerciseProgressStorage } from '../services/exerciseProgressStorage.ts';
-import { curriculumService } from '../services/curriculumService.ts';
-import { MilestonesSection } from './MilestonesSection.tsx';
+import {
+  activityForRecord, activityLabels, getLearningSnapshot, subscribeLearningProgress,
+  type ContinueActivity,
+} from '../services/learningProgressService.ts';
 
 interface HomeDashboardViewProps {
   currentLevel: CEFRLevel;
@@ -39,751 +18,168 @@ interface HomeDashboardViewProps {
   onStartTodayPractice: () => void;
   onStartSpecificPracticeItem?: (item: DailyPracticeItem) => void;
   onOpenSearch?: () => void;
+  lastActivity?: ContinueActivity | null;
+}
+
+const categories = [
+  { id: 'vocabulary', title: 'Vocabulary', german: 'Wortschatz', description: 'Make new words feel familiar.', icon: Layers3, background: '#DDF1E7', ink: '#416C5C', note: 'Words that stay with you' },
+  { id: 'grammar', title: 'Grammar', german: 'Grammatik', description: 'Understand the rules, one step at a time.', icon: BookOpen, background: '#E9DDF8', ink: '#72598A', note: 'A little clarity goes a long way' },
+  { id: 'exercises', title: 'Practice Exercises', german: 'Übungen', description: 'Put what you know into practice.', icon: CheckCircle2, background: '#DCEBFA', ink: '#436C91', note: 'Learn by doing' },
+  { id: 'test', title: 'Practice Tests', german: 'Lernkontrolle', description: 'See your strengths and your next steps.', icon: Compass, background: '#FCE5D8', ink: '#885C49', note: 'Your progress, made visible' },
+  { id: 'dialogue', title: 'Speaking', german: 'Sprechen', description: 'Find your voice in everyday conversations.', icon: MessageCircle, background: '#F8DDE8', ink: '#935A73', note: 'Say a little more today' },
+  { id: 'writing', title: 'Writing', german: 'Schreiben', description: 'Turn your thoughts into German.', icon: NotebookPen, background: '#E5E7FB', ink: '#66658F', note: 'A fresh page is waiting' },
+];
+
+function StudyJournal({ level }: { level: CEFRLevel }) {
+  return (
+    <div className="relative mx-auto w-full max-w-[310px] py-7 px-5 sm:py-10" aria-hidden="true">
+      <div className="absolute inset-x-4 inset-y-6 rounded-[50%] bg-white/45" />
+      <span className="absolute top-1 right-4 rotate-12 text-[#A583B5]"><Sparkles size={26} strokeWidth={1.3} /></span>
+      <span className="absolute left-0 bottom-9 -rotate-12 text-[#A86685]"><Flower2 size={38} strokeWidth={1.2} /></span>
+      <div className="relative rotate-[-6deg] rounded-[20px] border border-[#DACBE7] bg-[#E9DDF8] p-5 pb-7 shadow-[0_14px_32px_-18px_rgba(118,98,127,0.5)]">
+        <div className="absolute -top-3 left-1/2 h-7 w-20 -translate-x-1/2 rotate-3 border border-white/30 bg-[#F8DDE8]/85" />
+        <div className="flex items-center justify-between border-b border-[#D6C4E5] pb-3 text-[#72598A]">
+          <Waves size={20} strokeWidth={1.3} />
+          <span className="text-[10px] font-semibold uppercase tracking-[0.18em]">Mein Lernjournal</span>
+          <span className="text-xs font-bold">{level}</span>
+        </div>
+        <p className="my-5 text-[1.65rem] leading-[1.3] text-[#594368]" style={{ fontFamily: 'var(--font-display, Georgia, serif)' }}>Small steps.<br />Beautiful progress.</p>
+        <div className="space-y-3.5 text-xs text-[#65536F]">
+          {['Meet a new word', 'Try something new', 'Celebrate a little win'].map((line, index) => (
+            <div className="flex items-center gap-2.5 border-b border-[#D6C4E5]/70 pb-2.5" key={line}>
+              <span className="flex h-4 w-4 items-center justify-center rounded-md border border-[#AA91BD] bg-white/40">{index === 0 && <Check size={12} />}</span>
+              <span>{line}</span>
+            </div>
+          ))}
+        </div>
+        <div className="absolute -right-4 -bottom-4 rotate-[10deg] rounded-xl border border-[#E8C7D4] bg-[#FFF3F7] px-4 py-3 shadow-sm">
+          <span className="text-[18px] text-[#8B5F76]" style={{ fontFamily: 'var(--font-handwriting, cursive)' }}>Du schaffst das ♡</span>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
-  currentLevel,
-  onSelectLevel,
-  onNavigateActivity,
-  onStartTodayPractice,
-  onStartSpecificPracticeItem,
-  onOpenSearch,
+  currentLevel, onSelectLevel, onNavigateActivity, onStartTodayPractice,
+  onStartSpecificPracticeItem, lastActivity,
 }) => {
-  const [plan, setPlan] = useState<DailyPracticePlan>(() =>
-    dailyPracticeService.getPlan(currentLevel)
-  );
-  const [unmasteredMistakes, setUnmasteredMistakes] = useState<TrackedMistake[]>([]);
-  const [recentRecords, setRecentRecords] = useState<ExerciseProgressRecord[]>([]);
-  const [vocabStats, setVocabStats] = useState({ total: 0, mastered: 0, percent: 0 });
-  const [completionPercent, setCompletionPercent] = useState(0);
-  const [curriculumProgress, setCurriculumProgress] = useState<CurriculumLevelProgress>(() =>
-    curriculumService.getLevelProgress(currentLevel)
-  );
-
-  // Sync state whenever subscriptions trigger or level changes
-  const reloadData = () => {
-    const p = dailyPracticeService.getPlan(currentLevel);
-    setPlan(p);
-    setCompletionPercent(dailyPracticeService.getCompletionPercentage());
-    setCurriculumProgress(curriculumService.getLevelProgress(currentLevel));
-
-    const mistakes = mistakeStorage
-      .getUnmasteredMistakes()
-      .filter((m) => m.level === currentLevel || !m.level);
-    setUnmasteredMistakes(mistakes);
-
-    const cards = flashcardStorage.getCardsByLevel(currentLevel);
-    const mastered = cards.filter((c) => c.masteryStatus === 'mastered').length;
-    setVocabStats({
-      total: cards.length,
-      mastered,
-      percent: cards.length > 0 ? Math.round((mastered / cards.length) * 100) : 0,
-    });
-
-    const allRecords = exerciseProgressStorage.getAllRecords();
-    const sorted = [...allRecords].sort(
-      (a, b) => new Date(b.lastAttemptedAt).getTime() - new Date(a.lastAttemptedAt).getTime()
-    );
-    setRecentRecords(sorted.slice(0, 4));
-  };
+  const [snapshot, setSnapshot] = useState(() => getLearningSnapshot(currentLevel));
+  const [plan, setPlan] = useState(() => dailyPracticeService.getPlan(currentLevel));
 
   useEffect(() => {
-    reloadData();
-    const unsubPlan = dailyPracticeService.subscribe(reloadData);
-    const unsubMistakes = mistakeStorage.subscribe(reloadData);
-    const unsubProgress = exerciseProgressStorage.subscribe(reloadData);
-
-    return () => {
-      unsubPlan();
-      unsubMistakes();
-      unsubProgress();
+    const refresh = () => {
+      setSnapshot(getLearningSnapshot(currentLevel));
+      setPlan(dailyPracticeService.getPlan(currentLevel));
     };
+    refresh();
+    return subscribeLearningProgress(refresh);
   }, [currentLevel]);
 
-  const handleRefreshPlan = () => {
-    const refreshed = dailyPracticeService.getPlan(currentLevel, true);
-    setPlan(refreshed);
-  };
+  const unfinishedSession = snapshot.history.find(session => !session.finished);
+  const recentRecord = snapshot.records[0];
+  const returnTo = lastActivity && activityLabels[lastActivity.activity]
+    ? lastActivity
+    : unfinishedSession
+      ? { activity: 'daily-adaptive', level: currentLevel, title: 'Your saved daily practice' }
+      : recentRecord ? activityForRecord(recentRecord) : null;
+  const hasStarted = snapshot.attempts > 0 || snapshot.studiedCards.length > 0 || !!unfinishedSession || !!returnTo;
+  const nextTopic = snapshot.curriculum.recommendedNextTopic;
+  const nextPlanItem = plan.items.find(item => !plan.completedItemIds.includes(item.id));
+  const planDone = plan.items.filter(item => plan.completedItemIds.includes(item.id)).length;
+  const planMinutes = plan.items.filter(item => !plan.completedItemIds.includes(item.id)).reduce((total, item) => total + item.estimatedMinutes, 0);
+  const dateLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 
-  // Friendly time-of-day greeting
-  const getGreeting = () => {
-    const hour = new Date().getHours();
-    if (hour < 12) return { de: 'Guten Morgen!', en: 'Good morning' };
-    if (hour < 18) return { de: 'Guten Tag!', en: 'Good afternoon' };
-    return { de: 'Guten Abend!', en: 'Good evening' };
+  const continueLearning = () => {
+    if (returnTo) {
+      onNavigateActivity(returnTo.activity, { level: returnTo.level, ...(returnTo.topicId ? { topicId: returnTo.topicId } : {}) });
+    } else {
+      onNavigateActivity('curriculum');
+    }
   };
-
-  const greeting = getGreeting();
-  const levelInfo = CEFR_LEVELS[currentLevel];
-  const nextItem = dailyPracticeService.getNextIncompleteItem();
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-      <button onClick={() => onNavigateActivity('daily-adaptive')} className="w-full text-left rounded-2xl bg-amber-700 text-white p-5 font-semibold">Daily Adaptive Practice · Tagestraining <span className="block text-sm font-normal">Your personalized daily German exam →</span></button>
-      {/* 1. Header: Welcome, Level Badge & Quick Switcher */}
-      <div className="bg-gradient-to-br from-stone-900 via-stone-850 to-stone-900 text-stone-100 rounded-3xl p-6 sm:p-8 shadow-sm border border-stone-800 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
+    <div className="mx-auto w-full max-w-[1200px] space-y-7 px-4 py-5 sm:space-y-9 sm:px-7 sm:py-8 lg:px-10">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#76627F]">
+        <span className="flex items-center gap-1.5"><Sprout size={15} /> Your German learning space</span>
+        <time dateTime={new Date().toISOString().slice(0, 10)}>{dateLabel}</time>
+      </div>
 
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-semibold">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Personalized AI Learning Hub</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              {greeting.de} <span className="font-normal text-stone-300 text-lg sm:text-2xl">— {greeting.en}</span>
+      <section aria-labelledby="welcome-title" className="relative isolate overflow-hidden rounded-[28px] border border-[#EED9E6] bg-gradient-to-br from-[#FFF4F7] via-[#F9EFF8] to-[#F0EBFC] px-5 py-7 sm:px-9 sm:py-8">
+        <div className="relative grid items-center gap-3 md:grid-cols-[1.25fr_0.9fr] md:gap-8">
+          <div className="max-w-xl">
+            <p className="lw-eyebrow mb-4 flex items-center gap-2 text-[#8B5F76]"><span className="h-px w-5 bg-[#B9809C]" /> Learn languages, beautifully.</p>
+            <h1 id="welcome-title" className="text-[2.3rem] leading-[1.13] tracking-[-0.025em] text-[#45414A] sm:text-[3.25rem] lg:text-[3.6rem]" style={{ fontFamily: 'var(--font-display, Georgia, serif)', fontWeight: 500 }}>
+              A little German.<br /><span className="italic text-[#91709E]">A world of possibility.</span>
             </h1>
-            <p className="text-stone-300 text-sm max-w-xl leading-relaxed">
-              Your daily German practice is calibrated to your mistakes, weak areas, and active retention goals.
-            </p>
+            <p className="mt-5 max-w-[440px] text-[15px] leading-relaxed text-[#695F70]">Your welcoming place to learn German, from A1 to B2. Build your vocabulary, understand grammar, and grow more confident every day.</p>
+            <div className="mt-6 flex flex-col gap-3 min-[430px]:flex-row">
+              <button className="lw-button min-h-12 justify-center px-5" onClick={hasStarted && returnTo ? continueLearning : () => onNavigateActivity('curriculum')}>
+                {hasStarted && returnTo ? 'Continue Learning' : 'Start Learning'} <ArrowRight size={17} />
+              </button>
+              <button className="lw-button-secondary min-h-12 justify-center px-5" onClick={() => onNavigateActivity('daily-adaptive')}>Take a Practice Test</button>
+            </div>
+            <p className="mt-4 text-xs leading-relaxed text-[#76627F]">{hasStarted && returnTo ? `Pick up where you left off in ${activityLabels[returnTo.activity] || 'your learning path'}.` : 'New to German? Your learning path shows you where to begin.'}</p>
           </div>
+          <div className="hidden md:block"><StudyJournal level={currentLevel} /></div>
+        </div>
+      </section>
 
-          {/* Level Switcher Card */}
-          <div className="bg-stone-800/80 backdrop-blur border border-stone-700/80 rounded-2xl p-4 shrink-0 flex flex-col gap-2 min-w-[240px]">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-stone-400">
-                Current Level
-              </span>
-              <span className="text-xs px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold">
-                {levelInfo.badgeLabel}
-              </span>
-            </div>
-            <div className="grid grid-cols-4 gap-1.5 pt-1">
-              {(['A1', 'A2', 'B1', 'B2'] as CEFRLevel[]).map((lvl) => (
-                <button
-                  key={lvl}
-                  id={`dashboard-level-btn-${lvl}`}
-                  onClick={() => onSelectLevel(lvl)}
-                  className={`min-h-[40px] rounded-xl text-xs font-bold transition-all active:scale-95 ${
-                    currentLevel === lvl
-                      ? 'bg-amber-600 text-white shadow-sm ring-2 ring-amber-400/40'
-                      : 'bg-stone-700/70 hover:bg-stone-700 text-stone-300 hover:text-white'
-                  }`}
-                >
-                  {lvl}
-                </button>
-              ))}
-            </div>
-            <p className="text-[11px] text-stone-400 truncate mt-1">
-              {levelInfo.focus}
-            </p>
+      <section aria-label="Your learning overview" className="grid gap-3 sm:grid-cols-[1.15fr_1fr_1fr]">
+        <div className="lw-panel flex min-w-0 items-center gap-4 p-4 sm:p-5">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#E9DDF8] text-base font-bold text-[#72598A]">{currentLevel}</span>
+          <div className="min-w-0"><p className="text-sm font-semibold">Your learning level</p><p className="mt-0.5 text-xs text-[#76627F]">{currentLevel === 'A1' ? 'The beginning of something lovely' : currentLevel === 'A2' ? 'Build on your foundations' : currentLevel === 'B1' ? 'Grow your everyday confidence' : 'Express yourself with more nuance'}</p>
+            {!hasStarted && currentLevel !== 'A1' && <button onClick={() => onSelectLevel('A1')} className="mt-1.5 min-h-8 text-xs font-semibold text-[#805A94] underline underline-offset-4">New to German? Start at A1</button>}
           </div>
         </div>
+        <button className="lw-panel flex items-center justify-between gap-3 p-4 text-left sm:p-5" onClick={() => onNavigateActivity('vocabulary')}>
+          <div><p className="text-2xl font-semibold text-[#486C5E]">{snapshot.studiedCards.length}<span className="ml-2 text-xs font-normal text-[#76627F]">words studied</span></p><p className="mt-0.5 text-xs text-[#76627F]">{snapshot.masteredWords > 0 ? `${snapshot.masteredWords} ready for spaced revision` : 'Every new word opens a door'}</p></div><Layers3 size={19} className="shrink-0 text-[#729F8D]" />
+        </button>
+        <button className="lw-panel flex items-center justify-between gap-3 p-4 text-left sm:p-5" onClick={() => onNavigateActivity('progress')}>
+          <div><p className="text-2xl font-semibold text-[#805A94]">{snapshot.topicsStudied}<span className="ml-2 text-xs font-normal text-[#76627F]">topics practised</span></p><p className="mt-0.5 flex items-center gap-1 text-xs text-[#76627F]">See your learning progress <ArrowRight size={12} /></p></div><TrendingUp size={19} className="shrink-0 text-[#9D83AF]" />
+        </button>
+      </section>
 
-        {/* Quick Global Search Bar trigger */}
-        {onOpenSearch && (
-          <div className="mt-5 pt-4 border-t border-stone-800/80 flex items-center justify-between gap-3 flex-wrap">
-            <button
-              id="dashboard-search-trigger-btn"
-              onClick={onOpenSearch}
-              className="flex-1 max-w-xl flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-stone-800/90 hover:bg-stone-750 border border-stone-700/80 text-stone-300 hover:text-white transition-all text-xs sm:text-sm text-left shadow-2xs group active:scale-[0.99] cursor-pointer"
-            >
-              <Search className="w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform shrink-0" />
-              <span className="flex-1 text-stone-300">
-                Quickly search words, phrases, grammar rules, or exercises...
-              </span>
-              <kbd className="hidden sm:inline-block px-2 py-0.5 rounded-md text-[11px] font-mono bg-stone-700/80 text-stone-300 border border-stone-600">
-                ⌘K
-              </kbd>
-            </button>
-            <div className="flex items-center gap-1.5 text-xs text-stone-400 hidden sm:flex">
-              <span>Popular:</span>
-              {['der Bahnhof', 'Akkusativ', 'Perfekt', 'weil'].map((t) => (
-                <button
-                  key={t}
-                  onClick={onOpenSearch}
-                  className="px-2 py-1 rounded-lg bg-stone-800/60 hover:bg-amber-600/30 text-stone-300 hover:text-amber-200 text-[11px] transition-colors"
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* 2. Today's Recommended Practice Hero Banner */}
-      <div className="bg-white dark:bg-stone-900 rounded-3xl p-6 sm:p-8 border border-stone-200 dark:border-stone-800 shadow-xs relative overflow-hidden">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-stone-100 dark:border-stone-800">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-200 text-xs font-bold uppercase tracking-wide">
-                Today's Recommended Practice
-              </span>
-              <span className="text-xs text-stone-400 dark:text-stone-500 font-medium">
-                • {plan.items.length} bite-sized activities (~12–15 min total)
-              </span>
-            </div>
-            <h2 className="text-xl sm:text-2xl font-bold text-stone-900 dark:text-stone-100">
-              {plan.headline}
-            </h2>
-            <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-400 max-w-2xl">
-              {plan.summary}
-            </p>
-          </div>
-
-          {/* Start Today's Practice CTA */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
-            <button
-              id="start-todays-practice-btn"
-              onClick={onStartTodayPractice}
-              className="min-h-[48px] px-6 py-3 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2.5 shadow-md shadow-amber-600/20 transition-all active:scale-95"
-            >
-              <Play className="w-4 h-4 fill-white" />
-              <span>
-                {completionPercent > 0 && completionPercent < 100
-                  ? 'Continue Today’s Practice'
-                  : completionPercent === 100
-                  ? 'Restart Today’s Session'
-                  : 'Start Today’s Practice'}
-              </span>
-              <ArrowRight className="w-4 h-4 ml-1" />
-            </button>
-
-            <button
-              id="refresh-daily-plan-btn"
-              onClick={handleRefreshPlan}
-              className="min-h-[48px] px-3.5 py-2.5 rounded-2xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-600 dark:text-stone-400 text-xs font-medium transition-colors flex items-center justify-center gap-1.5"
-              title="Recalculate recommendations from latest history"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span className="sm:hidden lg:inline">Refresh Plan</span>
-            </button>
-          </div>
+      <section aria-labelledby="learning-areas-title" className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div><p className="lw-eyebrow mb-1.5 text-[#8C739A]">Make yourself at home</p><h2 id="learning-areas-title" className="lw-section-title text-[1.65rem]">What would you like to learn?</h2></div>
+          <button onClick={() => onNavigateActivity('curriculum')} className="flex min-h-11 items-center gap-1.5 text-sm font-semibold text-[#805A94]">View your learning path <ArrowRight size={15} /></button>
         </div>
-
-        {/* Progress Bar for Today's Routine */}
-        <div className="mt-5 space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-stone-700 dark:text-stone-300">
-              Daily Practice Progress
-            </span>
-            <span className="font-bold text-amber-700 dark:text-amber-400">
-              {plan.completedItemIds.length} of {plan.items.length} completed ({completionPercent}%)
-            </span>
-          </div>
-          <div className="w-full h-2.5 bg-stone-100 dark:bg-stone-800 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-amber-500 to-amber-600 rounded-full transition-all duration-500"
-              style={{ width: `${completionPercent}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Recommended Activities Grid (Step-by-Step Breakdown) */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 mt-6">
-          {plan.items.map((item, idx) => {
-            const isCompleted = plan.completedItemIds.includes(item.id);
-            const isNext = nextItem?.id === item.id;
-
+        <div className="grid grid-cols-1 gap-3 min-[500px]:grid-cols-2 xl:grid-cols-3">
+          {categories.map(category => {
+            const Icon = category.icon;
             return (
-              <div
-                key={item.id}
-                className={`p-4 rounded-2xl border transition-all flex flex-col justify-between gap-3 ${
-                  isCompleted
-                    ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/60'
-                    : isNext
-                    ? 'bg-amber-50/60 dark:bg-amber-950/30 border-amber-300 dark:border-amber-700 shadow-xs'
-                    : 'bg-stone-50/70 dark:bg-stone-800/40 border-stone-200/80 dark:border-stone-800'
-                }`}
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${
-                        item.priority === 'high'
-                          ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/80 dark:text-rose-300'
-                          : item.priority === 'medium'
-                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300'
-                          : 'bg-stone-200 text-stone-700 dark:bg-stone-700 dark:text-stone-300'
-                      }`}
-                    >
-                      Step {idx + 1} • {item.priority === 'high' ? 'Weak Point' : 'Practice'}
-                    </span>
-                    <span className="text-[11px] text-stone-400 font-medium flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      {item.estimatedMinutes}m
-                    </span>
-                  </div>
-
-                  <div>
-                    <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100 leading-snug">
-                      {item.title}
-                    </h3>
-                    <p className="text-[11px] text-stone-500 dark:text-stone-400 font-medium">
-                      {item.germanTitle}
-                    </p>
-                  </div>
-
-                  <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed bg-white/70 dark:bg-stone-900/60 p-2.5 rounded-xl border border-stone-100 dark:border-stone-800">
-                    <span className="font-semibold text-stone-700 dark:text-stone-300">Why: </span>
-                    {item.reason}
-                  </p>
-                </div>
-
-                <div className="pt-2 flex items-center justify-between border-t border-stone-200/50 dark:border-stone-800/60">
-                  {isCompleted ? (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                      <CheckCircle2 className="w-4 h-4" />
-                      Completed
-                    </span>
-                  ) : (
-                    <span className="text-xs text-stone-400 font-medium">
-                      {isNext ? '👉 Recommended next' : 'Ready'}
-                    </span>
-                  )}
-
-                  <button
-                    id={`practice-item-btn-${item.id}`}
-                    onClick={() => {
-                      if (onStartSpecificPracticeItem) {
-                        onStartSpecificPracticeItem(item);
-                      } else {
-                        onNavigateActivity(item.targetModule);
-                      }
-                    }}
-                    className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition-all active:scale-95 ${
-                      isCompleted
-                        ? 'bg-stone-200 hover:bg-stone-300 dark:bg-stone-800 dark:hover:bg-stone-700 text-stone-700 dark:text-stone-300'
-                        : 'bg-amber-600 hover:bg-amber-700 text-white shadow-2xs'
-                    }`}
-                  >
-                    <span>{isCompleted ? 'Repeat' : 'Start'}</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Structured German Curriculum Roadmap Overview */}
-      <div id="dashboard-curriculum-overview-card" className="bg-gradient-to-r from-stone-900 via-indigo-950 to-stone-900 text-white rounded-3xl p-6 sm:p-7 shadow-xs border border-stone-800 space-y-5">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 border border-indigo-400/30">
-                <Compass className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Curriculum Roadmap</span>
-              </span>
-              <span className="text-xs text-stone-300 font-medium">
-                Level {currentLevel} • {curriculumProgress.masteredTopics}/{curriculumProgress.totalTopics} Topics Mastered
-              </span>
-            </div>
-            <h3 className="text-lg sm:text-xl font-bold text-white">
-              Structured {currentLevel} German Learning Path
-            </h3>
-            <p className="text-xs text-stone-300 max-w-2xl leading-relaxed">
-              Sequenced from foundational topics to advanced competencies across Vocabulary, Grammar, Reading, Writing, Speaking, Listening, and Tests.
-            </p>
-          </div>
-
-          <button
-            id="open-curriculum-roadmap-btn"
-            onClick={() => onNavigateActivity('curriculum')}
-            className="px-5 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-bold flex items-center gap-2 shadow-sm transition-all shrink-0 active:scale-95"
-          >
-            <span>Open Full Curriculum</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Progress Bar & Status Badges */}
-        <div className="space-y-2 pt-1 border-t border-stone-800/80">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-stone-300 font-medium">
-              Curriculum Mastery: {curriculumProgress.completionPercentage}%
-            </span>
-            <span className="text-indigo-300 font-semibold">
-              {curriculumProgress.masteredTopics} Mastered • {curriculumProgress.learningTopics} In Progress • {curriculumProgress.needsPracticeTopics} Needs Practice
-            </span>
-          </div>
-          <div className="w-full bg-stone-800 h-2.5 rounded-full overflow-hidden">
-            <div
-              className="bg-indigo-400 h-full rounded-full transition-all duration-500"
-              style={{ width: `${curriculumProgress.completionPercentage}%` }}
-            />
-          </div>
-        </div>
-
-        {/* 3 Quick Jump Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-          {/* Currently Learning */}
-          <div className="bg-stone-800/60 border border-stone-700/60 p-3 rounded-xl space-y-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1">
-              <Zap className="w-3 h-3" /> Currently Learning
-            </span>
-            <p className="text-xs font-bold text-white truncate">
-              {curriculumProgress.currentlyLearningTopic?.germanTitle || 'None yet'}
-            </p>
-            <p className="text-[11px] text-stone-400 truncate">
-              {curriculumProgress.currentlyLearningTopic?.title || 'Ready to start'}
-            </p>
-          </div>
-
-          {/* Recommended Next */}
-          <div
-            onClick={() => {
-              if (curriculumProgress.recommendedNextTopic) {
-                onNavigateActivity(curriculumProgress.recommendedNextTopic.targetActivity, {
-                  topicId: curriculumProgress.recommendedNextTopic.id,
-                  level: currentLevel,
-                });
-              } else {
-                onNavigateActivity('curriculum');
-              }
-            }}
-            className="bg-indigo-900/40 border border-indigo-700/50 hover:bg-indigo-900/60 p-3 rounded-xl space-y-1 cursor-pointer transition-colors"
-          >
-            <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-indigo-400" /> Recommended Next
-            </span>
-            <p className="text-xs font-bold text-white truncate">
-              {curriculumProgress.recommendedNextTopic?.germanTitle || 'Continue'}
-            </p>
-            <span className="text-[11px] text-indigo-300 flex items-center gap-1">
-              <span>Click to start topic</span>
-              <ArrowRight className="w-2.5 h-2.5" />
-            </span>
-          </div>
-
-          {/* Needs Practice */}
-          <div
-            onClick={() => onNavigateActivity(curriculumProgress.needsPracticeTopics > 0 ? 'revision' : 'curriculum')}
-            className="bg-stone-800/60 border border-stone-700/60 hover:bg-stone-800 p-3 rounded-xl space-y-1 cursor-pointer transition-colors"
-          >
-            <span className="text-[10px] font-bold uppercase tracking-wider text-rose-400 flex items-center gap-1">
-              <AlertCircle className="w-3 h-3" /> Needs Practice
-            </span>
-            <p className="text-xs font-bold text-white truncate">
-              {curriculumProgress.needsPracticeTopics > 0
-                ? `${curriculumProgress.needsPracticeTopics} topics with mistakes`
-                : 'Zero active weak points!'}
-            </p>
-            <span className="text-[11px] text-stone-400 flex items-center gap-1">
-              <span>{curriculumProgress.needsPracticeTopics > 0 ? 'Review weak points' : 'Curriculum all clear'}</span>
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Progress Overview Stats Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-        <div className="bg-white dark:bg-stone-900 p-4 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs space-y-1">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-stone-500 uppercase tracking-wider">
-              Level Vocab
-            </span>
-            <BookOpen className="w-4 h-4 text-amber-600" />
-          </div>
-          <div className="text-2xl font-black text-stone-900 dark:text-stone-100">
-            {vocabStats.mastered} <span className="text-sm font-normal text-stone-400">/ {vocabStats.total}</span>
-          </div>
-          <p className="text-[11px] text-stone-500 font-medium">
-            {vocabStats.percent}% mastered for {currentLevel}
-          </p>
-        </div>
-
-        <div className="bg-white dark:bg-stone-900 p-4 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs space-y-1">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-stone-500 uppercase tracking-wider">
-              Weak Points
-            </span>
-            <AlertCircle className="w-4 h-4 text-rose-600" />
-          </div>
-          <div className="text-2xl font-black text-rose-600 dark:text-rose-400">
-            {unmasteredMistakes.length}
-          </div>
-          <p className="text-[11px] text-stone-500 font-medium">
-            {unmasteredMistakes.length > 0 ? 'Active mistakes to resolve' : 'All clear! Clean record'}
-          </p>
-        </div>
-
-        <div className="bg-white dark:bg-stone-900 p-4 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs space-y-1">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-stone-500 uppercase tracking-wider">
-              Exercises
-            </span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-          </div>
-          <div className="text-2xl font-black text-stone-900 dark:text-stone-100">
-            {recentRecords.length > 0 ? recentRecords.length : '0'}
-          </div>
-          <p className="text-[11px] text-stone-500 font-medium">
-            Unique topics practiced
-          </p>
-        </div>
-
-        <div className="bg-white dark:bg-stone-900 p-4 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs space-y-1">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-stone-500 uppercase tracking-wider">
-              Today's Goal
-            </span>
-            <Flame className="w-4 h-4 text-amber-500" />
-          </div>
-          <div className="text-2xl font-black text-amber-600 dark:text-amber-400">
-            {completionPercent}%
-          </div>
-          <p className="text-[11px] text-stone-500 font-medium">
-            {plan.completedItemIds.length}/{plan.items.length} tasks completed
-          </p>
-        </div>
-      </div>
-
-      {/* 4. Two-Column Row: Current Weak Areas vs. Recent Completed Activities */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: Weak Areas Based on Real Mistakes */}
-        <div className="lg:col-span-7 bg-white dark:bg-stone-900 rounded-3xl p-6 border border-stone-200 dark:border-stone-800 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
-                <h3 className="text-base sm:text-lg font-bold text-stone-900 dark:text-stone-100">
-                  Current Weak Areas &amp; Mistakes
-                </h3>
-              </div>
-              <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
-                Automatically recorded from your actual errors across all exercises
-              </p>
-            </div>
-
-            <button
-              id="open-full-revision-hub-btn"
-              onClick={() => onNavigateActivity('revision')}
-              className="text-xs font-bold text-amber-700 dark:text-amber-400 hover:underline flex items-center gap-1"
-            >
-              <span>Revision Hub</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {unmasteredMistakes.length > 0 ? (
-            <div className="space-y-3">
-              {unmasteredMistakes.slice(0, 3).map((mistake) => (
-                <div
-                  key={mistake.id}
-                  className="p-3.5 rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/50 dark:bg-rose-950/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-rose-200 dark:bg-rose-900 text-rose-800 dark:text-rose-200">
-                        {mistake.activityType}
-                      </span>
-                      <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                        {mistake.concept}
-                      </span>
-                    </div>
-                    <div className="text-xs text-stone-600 dark:text-stone-400 flex flex-wrap items-center gap-2">
-                      <span className="line-through text-rose-600 dark:text-rose-400">
-                        {mistake.userMistake}
-                      </span>
-                      <span>→</span>
-                      <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                        {mistake.correction}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-stone-500 dark:text-stone-400 italic">
-                      {mistake.explanationEnglish}
-                    </p>
-                  </div>
-
-                  <button
-                    id={`practice-weak-point-${mistake.id}`}
-                    onClick={() => onNavigateActivity('revision')}
-                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 shadow-2xs active:scale-95"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Practice New Version</span>
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="p-6 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-center space-y-2">
-              <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
-              <p className="text-sm font-bold text-emerald-900 dark:text-emerald-200">
-                No active weak points recorded!
-              </p>
-              <p className="text-xs text-emerald-700 dark:text-emerald-400 max-w-sm mx-auto">
-                Whenever you get an exercise wrong in any module, the AI will record it here and formulate fresh practice sets.
-              </p>
-            </div>
-          )}
-        </div>
-
-        {/* Right Column: Recently Completed Activities */}
-        <div className="lg:col-span-5 bg-white dark:bg-stone-900 rounded-3xl p-6 border border-stone-200 dark:border-stone-800 shadow-xs space-y-4">
-          <div>
-            <h3 className="text-base sm:text-lg font-bold text-stone-900 dark:text-stone-100">
-              Recently Completed Activities
-            </h3>
-            <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
-              Your latest exercises and mastery status
-            </p>
-          </div>
-
-          {recentRecords.length > 0 ? (
-            <div className="space-y-2.5">
-              {recentRecords.map((rec) => (
-                <div
-                  key={rec.id}
-                  className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/60 dark:bg-stone-800/40 flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-stone-900 dark:text-stone-100 truncate">
-                      {rec.skillOrConcept}
-                    </p>
-                    <div className="flex items-center gap-2 mt-0.5">
-                      <span className="text-[10px] uppercase font-bold text-stone-400">
-                        {rec.activityType}
-                      </span>
-                      <span className="text-[10px] text-stone-400">• Sublevel {rec.difficultySublevel}</span>
-                    </div>
-                  </div>
-
-                  <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
-                      rec.masteryStatus === 'mastered'
-                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                        : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                    }`}
-                  >
-                    {rec.masteryStatus === 'mastered' ? 'Mastered' : 'In Progress'}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="text-center py-8 text-stone-400 space-y-1">
-              <Layers className="w-8 h-8 mx-auto opacity-50" />
-              <p className="text-xs">No recent exercises logged yet.</p>
-              <p className="text-[11px] text-stone-400">Start an activity below to begin tracking!</p>
-            </div>
-          )}
-
-          {/* AI Next Step Advice */}
-          <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 flex items-start gap-2.5">
-            <Sparkles className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-            <div className="text-xs text-amber-900 dark:text-amber-200 space-y-0.5">
-              <span className="font-bold block">AI Recommendation:</span>
-              <span>
-                {unmasteredMistakes.length > 0
-                  ? `Focus on reviewing your ${unmasteredMistakes[0].concept} error first before taking on advanced new topics.`
-                  : `Your fundamentals are solid! Try a voice conversation with Lukas or a practical writing task next.`}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 5. Educational Milestones & Long-Term Achievements */}
-      <MilestonesSection onNavigateActivity={onNavigateActivity} />
-
-      {/* 6. Quick-Access Hub for Main Learning Sections */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between px-1">
-          <div>
-            <h3 className="text-base sm:text-lg font-bold text-stone-900 dark:text-stone-100">
-              Explore All Learning Sections
-            </h3>
-            <p className="text-xs text-stone-500 dark:text-stone-400">
-              Jump directly to any module independently anytime
-            </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {[
-            {
-              id: 'curriculum',
-              title: 'Lehrplan',
-              subtitle: 'Structured Curriculum',
-              icon: Compass,
-              color: 'text-indigo-600 dark:text-indigo-400',
-              bg: 'hover:border-indigo-400',
-            },
-            {
-              id: 'vocabulary',
-              title: 'Wortschatz',
-              subtitle: 'Vocabulary Flashcards',
-              icon: BookOpen,
-              color: 'text-emerald-600 dark:text-emerald-400',
-              bg: 'hover:border-emerald-400',
-            },
-            {
-              id: 'grammar',
-              title: 'Grammatik',
-              subtitle: 'Rules & Challenges',
-              icon: Sliders,
-              color: 'text-blue-600 dark:text-blue-400',
-              bg: 'hover:border-blue-400',
-            },
-            {
-              id: 'reading',
-              title: 'Lesen',
-              subtitle: 'Passages & Glossaries',
-              icon: FileText,
-              color: 'text-violet-600 dark:text-violet-400',
-              bg: 'hover:border-violet-400',
-            },
-            {
-              id: 'writing',
-              title: 'Schreiben',
-              subtitle: 'Tasks & AI Feedback',
-              icon: PenTool,
-              color: 'text-rose-600 dark:text-rose-400',
-              bg: 'hover:border-rose-400',
-            },
-            {
-              id: 'listening',
-              title: 'Hören',
-              subtitle: 'Listening Audio & Quiz',
-              icon: Headphones,
-              color: 'text-teal-600 dark:text-teal-400',
-              bg: 'hover:border-teal-400',
-            },
-            {
-              id: 'dialogue',
-              title: 'Sprechen',
-              subtitle: 'Conversation with Lukas',
-              icon: MessageSquare,
-              color: 'text-amber-600 dark:text-amber-400',
-              bg: 'hover:border-amber-400',
-            },
-            {
-              id: 'test',
-              title: 'Tests',
-              subtitle: 'Diagnostic Evaluations',
-              icon: Award,
-              color: 'text-rose-600 dark:text-rose-400',
-              bg: 'hover:border-rose-400',
-            },
-          ].map((sec) => {
-            const Icon = sec.icon;
-            return (
-              <button
-                key={sec.id}
-                id={`quick-access-btn-${sec.id}`}
-                onClick={() => onNavigateActivity(sec.id)}
-                className={`p-4 rounded-2xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 text-left transition-all active:scale-95 flex flex-col justify-between gap-3 shadow-2xs ${sec.bg}`}
-              >
-                <div className="p-2.5 rounded-xl bg-stone-50 dark:bg-stone-800 w-fit">
-                  <Icon className={`w-5 h-5 ${sec.color}`} />
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-stone-900 dark:text-stone-100">
-                    {sec.title}
-                  </h4>
-                  <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5 line-clamp-1">
-                    {sec.subtitle}
-                  </p>
-                </div>
+              <button key={category.id} onClick={() => onNavigateActivity(category.id)} className="group lw-panel relative flex min-w-0 items-start gap-4 overflow-hidden p-5 text-left transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:transform-none sm:min-h-[145px]">
+                <span className="mt-0.5 flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl" style={{ backgroundColor: category.background, color: category.ink }}><Icon size={23} strokeWidth={1.6} /></span>
+                <div className="min-w-0 pr-2"><p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.13em]" style={{ color: category.ink }}>{category.german}</p><h3 className="text-base font-semibold text-[#45414A]">{category.id === 'test' ? `${currentLevel} Practice Tests` : category.title}</h3><p className="mt-1.5 text-xs leading-relaxed text-[#76627F]">{category.description}</p></div>
+                <ChevronRight size={17} className="absolute right-3 top-5 text-[#B4A8BC] transition-transform group-hover:translate-x-0.5" />
               </button>
             );
           })}
         </div>
-      </div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
+          <span className="text-xs text-[#76627F]">A little more to explore</span>
+          <button className="flex min-h-11 items-center gap-2 font-medium text-[#66618A]" onClick={() => onNavigateActivity('reading')}><BookOpen size={16} /> Reading <ArrowRight size={13} /></button>
+          <button className="flex min-h-11 items-center gap-2 font-medium text-[#527B7B]" onClick={() => onNavigateActivity('listening')}><Headphones size={16} /> Listening <ArrowRight size={13} /></button>
+        </div>
+      </section>
+
+      <section aria-label="Your next study steps" className="grid gap-4 lg:grid-cols-2">
+        <div className="relative overflow-hidden rounded-3xl border border-[#DDD0EE] bg-[#F4EFFB] p-5 sm:p-6">
+          <div className="flex items-start justify-between gap-4"><span className="lw-chip bg-white/80 text-[#72598A]"><Sparkles size={14} /> A little practice, every day</span><Flower2 size={22} className="text-[#B29BC6]" strokeWidth={1.2} /></div>
+          <h2 className="mt-4 text-2xl text-[#574362]" style={{ fontFamily: 'var(--font-display, Georgia, serif)' }}>Daily Adaptive Practice</h2>
+          <p className="mt-2 max-w-md text-sm leading-relaxed text-[#76627F]">A personal mix of grammar, words, translation, and writing. Your next session builds on what you’ve learned.</p>
+          <div className="mt-5 flex flex-wrap items-center gap-3"><button className="lw-button-secondary min-h-11 bg-white" onClick={() => onNavigateActivity('daily-adaptive')}>{unfinishedSession ? 'Resume saved practice' : 'Open daily practice'} <ArrowRight size={15} /></button><span className="text-xs text-[#76627F]">Progress saves as you go</span></div>
+        </div>
+        <div className="lw-panel p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2"><p className="lw-eyebrow text-[#8C739A]">Your gentle study plan</p><span className="text-xs text-[#76627F]">{planDone}/{plan.items.length} completed</span></div>
+          <h2 className="mt-3 text-2xl" style={{ fontFamily: 'var(--font-display, Georgia, serif)' }}>{nextPlanItem ? 'One small step for today' : 'You made time for yourself.'}</h2>
+          {nextPlanItem ? <><p className="mt-2 text-sm font-semibold text-[#695674]">{nextPlanItem.germanTitle}</p><p className="mt-1.5 text-sm leading-relaxed text-[#76627F]">{nextPlanItem.description}</p><div className="mt-4 flex flex-wrap gap-3"><button className="lw-button-secondary min-h-11" onClick={() => onStartSpecificPracticeItem ? onStartSpecificPracticeItem(nextPlanItem) : onNavigateActivity(nextPlanItem.targetModule)}>{planDone ? 'Next activity' : 'Begin an activity'} <ArrowRight size={15} /></button><button className="min-h-11 text-sm font-semibold text-[#805A94]" onClick={onStartTodayPractice}>See today’s plan</button></div><p className="mt-3 flex items-center gap-1 text-xs text-[#76627F]"><Clock3 size={13} /> About {planMinutes} minutes for your full plan</p></> : <><p className="mt-2 text-sm leading-relaxed text-[#76627F]">Today’s study plan is complete. Take a look at your progress, or explore something new.</p><button className="lw-button-secondary mt-4 min-h-11" onClick={() => onNavigateActivity('progress')}>See my progress <ArrowRight size={15} /></button><button className="ml-4 min-h-11 text-sm text-[#805A94]" onClick={onStartTodayPractice}>View completed plan</button></>}
+        </div>
+      </section>
+
+      {nextTopic && !hasStarted && <div className="flex flex-col gap-3 rounded-2xl border border-dashed border-[#D8C7E4] px-5 py-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-sm font-semibold">Not sure where to begin?</p><p className="mt-1 text-sm text-[#76627F]">Your {currentLevel} learning path starts with {nextTopic.title.toLowerCase()}.</p></div><button className="lw-button-secondary min-h-11 shrink-0" onClick={() => onNavigateActivity('curriculum')}>Show me the way <Compass size={16} /></button></div>}
+      <p className="flex items-center justify-center gap-2 pb-2 text-center text-lg text-[#91759F]" style={{ fontFamily: 'var(--font-handwriting, cursive)' }}><Sprout size={18} strokeWidth={1.4} /> One little step closer to fluency. ♡</p>
     </div>
   );
 };

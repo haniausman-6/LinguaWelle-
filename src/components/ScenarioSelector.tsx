@@ -371,7 +371,7 @@ export const ScenarioSelector: React.FC<ScenarioSelectorProps> = ({
   return (
     <div
       id="scenario-selector"
-      className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x py-0.5 scroll-smooth overscroll-contain"
+      className="flex flex-wrap items-center gap-2 py-0.5"
     >
       {/* Option: Choose Your Own Topic */}
       {onOpenCustomTopicModal && (
@@ -381,13 +381,13 @@ export const ScenarioSelector: React.FC<ScenarioSelectorProps> = ({
           disabled={disabled}
           onClick={onOpenCustomTopicModal}
           title="Type any topic you want to discuss with Lukas"
-          className={`min-h-[36px] sm:min-h-[34px] px-3 py-1.5 rounded-xl text-xs whitespace-nowrap transition-all flex items-center gap-1.5 border shrink-0 active:scale-95 ${
+          className={`min-h-[44px] px-3 py-1.5 rounded-xl text-xs whitespace-nowrap transition-all flex items-center gap-1.5 border shrink-0 active:scale-95 ${
             isCustomTopicActive
               ? 'bg-amber-100 dark:bg-amber-950/80 border-amber-400 dark:border-amber-700 text-amber-950 dark:text-amber-200 font-bold shadow-2xs ring-1 ring-amber-400/60'
               : 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-300/80 dark:border-amber-800/60 text-amber-900 dark:text-amber-300 hover:bg-amber-100/90 dark:hover:bg-amber-900/40 font-semibold'
           }`}
         >
-          <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 animate-pulse" />
+          <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
           <span>
             {isCustomTopicActive
               ? `${currentScenario.germanTitle}`
@@ -413,7 +413,7 @@ export const ScenarioSelector: React.FC<ScenarioSelectorProps> = ({
             disabled={disabled}
             onClick={() => onSelectScenario(sc)}
             title={sc.description}
-            className={`min-h-[36px] sm:min-h-[34px] px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-all flex items-center gap-1.5 border shrink-0 active:scale-95 ${
+            className={`min-h-[44px] px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-all flex items-center gap-1.5 border shrink-0 active:scale-95 ${
               isSelected
                 ? 'bg-amber-100/95 dark:bg-amber-950/70 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 font-semibold shadow-2xs ring-1 ring-amber-400/50'
                 : 'bg-white dark:bg-stone-800 border-stone-200/80 dark:border-stone-700/60 text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-750'
