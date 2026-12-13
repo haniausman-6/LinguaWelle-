@@ -1,5 +1,5 @@
 import { fetchLearning } from '../services/moduleRequest.ts';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   PenTool,
   Send,
@@ -144,6 +144,13 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
   const activePrompt = prompts.find((p) => p.id === selectedPromptId) || filteredPrompts[0] || prompts[0];
   const levelInfo = CEFR_LEVELS[currentLevel];
   const currentSublevel = exerciseProgressStorage.getDifficultySublevel(`writing-${currentLevel}`, currentLevel);
+  const visibleDraftRef = useRef({ level: currentLevel, promptId: activePrompt?.id, text: userText });
+  visibleDraftRef.current = { level: currentLevel, promptId: activePrompt?.id, text: userText };
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // Auto-populate starter when prompt changes if empty or minimal
   const handleSelectPrompt = (prompt: WritingPrompt) => {
@@ -208,6 +215,12 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
   // Handle evaluation submission
   const handleEvaluate = async () => {
     if (!userText.trim() || isEvaluating || !activePrompt) return;
+    const submitted = { level: currentLevel, prompt: activePrompt, text: userText };
+    const isSubmittedDraftVisible = () => {
+      const visible = visibleDraftRef.current;
+      return mountedRef.current && visible.level === submitted.level
+        && visible.promptId === submitted.prompt.id && visible.text === submitted.text;
+    };
     setIsEvaluating(true);
     setEvaluationError(null);
     setEvaluation(null);
@@ -217,13 +230,13 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          text: userText,
-          taskTitle: activePrompt.title,
-          taskType: activePrompt.type,
-          targetLevel: currentLevel,
-          taskCategory: activePrompt.category,
-          bulletPoints: activePrompt.bulletPointsGerman,
-          hasScoringSystem: activePrompt.hasScoringSystem !== false,
+          text: submitted.text,
+          taskTitle: submitted.prompt.title,
+          taskType: submitted.prompt.type,
+          targetLevel: submitted.level,
+          taskCategory: submitted.prompt.category,
+          bulletPoints: submitted.prompt.bulletPointsGerman,
+          hasScoringSystem: submitted.prompt.hasScoringSystem !== false,
         }),
       });
 
@@ -235,27 +248,29 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
       if (!data || typeof data.feedbackEnglish !== 'string' || typeof data.correctedVersion !== 'string' || !Array.isArray(data.importantMistakes)) {
         throw new Error('The tutor could not return complete feedback. Your draft is safe; please try again.');
       }
-      setEvaluation(data);
+      // The learner may edit or change tasks while feedback is being prepared.
+      // Keep the submitted assessment, but only show it beside its exact draft.
+      if (isSubmittedDraftVisible()) setEvaluation(data);
       const completedAt = new Date().toISOString();
       try {
-        const saved = readNotebook(currentLevel);
-        localStorage.setItem(notebookKey(currentLevel), JSON.stringify({ ...saved, assessments: { ...saved.assessments, [activePrompt.id]: { feedback: data, submittedText: userText, completedAt } } }));
+        const saved = readNotebook(submitted.level);
+        localStorage.setItem(notebookKey(submitted.level), JSON.stringify({ ...saved, assessments: { ...saved.assessments, [submitted.prompt.id]: { feedback: data, submittedText: submitted.text, completedAt } } }));
         let reviews: unknown[] = [];
         try { const stored = JSON.parse(localStorage.getItem('linguawelle_writing_reviews_v1') || '[]'); if (Array.isArray(stored)) reviews = stored; } catch { /* Preserve current review even if older history cannot be read. */ }
-        localStorage.setItem('linguawelle_writing_reviews_v1', JSON.stringify([{ id: `writing-${Date.now()}`, level: currentLevel, promptId: activePrompt.id, title: activePrompt.title, completedAt, wordCount: userText.trim().split(/\s+/).length, score: data.score || null }, ...reviews].slice(0, 200)));
+        localStorage.setItem('linguawelle_writing_reviews_v1', JSON.stringify([{ id: `writing-${Date.now()}`, level: submitted.level, promptId: submitted.prompt.id, title: submitted.prompt.title, completedAt, wordCount: submitted.text.trim().split(/\s+/).length, score: data.score || null }, ...reviews].slice(0, 200)));
         window.dispatchEvent(new Event('linguawelle-progress'));
-      } catch { setDraftSaved(false); }
+      } catch { if (isSubmittedDraftVisible()) setDraftSaved(false); }
 
       const mistakeCount = data.importantMistakes?.length || 0;
       const isSuccessful = mistakeCount <= 2;
 
       // Track progress
       exerciseProgressStorage.recordAttempt({
-        id: `writing-${activePrompt.id}`,
+        id: `writing-${submitted.prompt.id}`,
         activityType: 'schreiben',
-        level: currentLevel,
-        skillOrConcept: `Schreiben: ${activePrompt.title}`,
-        questionSnippet: activePrompt.situationGerman,
+        level: submitted.level,
+        skillOrConcept: `Schreiben: ${submitted.prompt.title}`,
+        questionSnippet: submitted.prompt.situationGerman,
         isCorrect: isSuccessful,
       });
 
@@ -272,18 +287,20 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
               userMistake: mistake.original,
               correction: mistake.corrected,
               explanationEnglish: mistake.explanationEnglish,
-              level: currentLevel,
-              sourceContext: `${activePrompt.title} (${activePrompt.category || activePrompt.type})`,
+              level: submitted.level,
+              sourceContext: `${submitted.prompt.title} (${submitted.prompt.category || submitted.prompt.type})`,
             });
           }
         });
       }
     } catch (err) {
       console.error('Failed to evaluate text:', err);
-      setEvaluation(null);
-      setEvaluationError(err instanceof Error ? err.message : 'Feedback is unavailable right now. Your draft has been kept. Please try again later.');
+      if (isSubmittedDraftVisible()) {
+        setEvaluation(null);
+        setEvaluationError(err instanceof Error ? err.message : 'Feedback is unavailable right now. Your draft has been kept. Please try again later.');
+      }
     } finally {
-      setIsEvaluating(false);
+      if (mountedRef.current) setIsEvaluating(false);
     }
   };
 
