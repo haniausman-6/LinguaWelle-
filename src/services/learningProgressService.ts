@@ -59,6 +59,7 @@ export function getLearningSnapshot(level: CEFRLevel) {
   const missed = studiedCards.reduce((n, c) => n + finiteCount(c.timesIncorrect), 0);
   const history = readDailyHistory(level);
   const completedTests = history.filter(s => s.finished);
+  const pendingWritingDrafts = history.filter(session => !session.extra && session.text.trim().length > 0 && getDailySummary(session).pendingWriting).length;
   let levelTests: LevelTestResult[] = [];
   try {
     const stored = JSON.parse(localStorage.getItem(LEVEL_TEST_HISTORY_KEY) || '[]');
@@ -94,14 +95,14 @@ export function getLearningSnapshot(level: CEFRLevel) {
     { id: 'grammar', title: 'Grammar', activity: 'grammar', score: accuracy(grammar), count: attempts(grammar), caption: 'Answer accuracy', unit: 'answers', color: '#B8A0D2' },
     { id: 'vocabulary', title: 'Vocabulary', activity: 'vocabulary', score: reviews ? Math.round(Math.max(0, reviews - missed) / reviews * 100) : null, count: reviews, caption: 'Self-rated recall', unit: 'reviews', color: '#9BC8BA' },
     { id: 'translation', title: 'Translation', activity: 'exercises', score: accuracy(translation), count: attempts(translation), caption: 'Answer accuracy', unit: 'answers', color: '#A6C6E6' },
-    { id: 'writing', title: 'Writing', activity: 'writing', score: writingScores.length ? Math.round(writingScores.reduce((n, s) => n + s, 0) / writingScores.length) : null, count: writingScores.length || Math.max(writingReviews.length, attempts(writing)), caption: writingScores.length ? 'Average recorded rubric score' : 'Feedback received', unit: writingScores.length ? 'scored tasks' : 'tasks', color: '#D6A0B6' },
+    { id: 'writing', title: 'Writing', activity: pendingWritingDrafts ? 'daily-adaptive' : 'writing', score: writingScores.length ? Math.round(writingScores.reduce((n, s) => n + s, 0) / writingScores.length) : null, count: writingScores.length || Math.max(writingReviews.length, attempts(writing)), pendingCount: pendingWritingDrafts, caption: writingScores.length ? 'Average recorded rubric score' : 'Feedback received', unit: writingScores.length ? 'scored tasks' : 'tasks', color: '#D6A0B6' },
     { id: 'reading', title: 'Reading', activity: 'reading', score: accuracy(reading), count: attempts(reading), caption: 'Comprehension accuracy', unit: 'answers', color: '#B4B1DB' },
     { id: 'listening', title: 'Listening', activity: 'listening', score: accuracy(listening), count: attempts(listening), caption: 'Comprehension accuracy', unit: 'answers', color: '#87BCBC' },
     // A tutor correction flag does not measure fluency, pronunciation or speaking proficiency.
     { id: 'speaking', title: 'Speaking', activity: 'dialogue', score: null, count: attempts(speaking), caption: 'Conversation turns', unit: 'turns', color: '#DEB5A3' },
   ];
   return {
-    records, cards, studiedCards, history, completedTests, levelTests, writingReviews, mistakes, recent, skillStats,
+    records, cards, studiedCards, history, completedTests, levelTests, writingReviews, pendingWritingDrafts, mistakes, recent, skillStats,
     masteredWords: cards.filter(c => c.masteryStatus === 'mastered').length,
     topicsStudied: new Set(records.map(r => r.skillOrConcept.trim().toLowerCase())).size,
     attempts: attempts(records),

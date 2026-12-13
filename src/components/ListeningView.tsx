@@ -638,7 +638,7 @@ export const ListeningView: React.FC<ListeningViewProps> = ({
                 {isCompleted && (
                   <span className="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300/40 flex items-center gap-1.5 shrink-0">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    Exercise Mastered
+                    Exercise complete
                   </span>
                 )}
               </div>
@@ -976,6 +976,7 @@ export const ListeningView: React.FC<ListeningViewProps> = ({
                           <input
                             type="text"
                             id={`q-${q.id}-input`}
+                            aria-label={`Missing information: ${q.question}`}
                             placeholder="Type the missing word, number, or detail..."
                             value={userAns?.textAnswer || ''}
                             onChange={(e) => handleTextChange(q.id, e.target.value)}

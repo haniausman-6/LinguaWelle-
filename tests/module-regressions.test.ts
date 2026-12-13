@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { germanWordLabel, stableOptions, vocabularySentenceParts } from '../src/services/vocabularyDisplay.ts';
 import { getGrammarLessons, resolveGrammarTopicId } from '../src/data/grammarLessons.ts';
+import { selectWritingPromptId } from '../src/data/writingTopics.ts';
+import { COMPREHENSIVE_WRITING_PROMPTS } from '../src/data/writingData.ts';
 import { CURRICULUM_TOPICS } from '../src/data/curriculumData.ts';
-import { LEVEL_GRAMMAR, LEVEL_TESTS } from '../src/data/levelCurriculum.ts';
+import { LEVEL_GRAMMAR, LEVEL_TESTS, LEVEL_WRITING_PROMPTS } from '../src/data/levelCurriculum.ts';
 import { createLevelTestSession, loadLevelTest, saveLevelTest, isValidTestQuestions, LEVEL_TEST_HISTORY_KEY } from '../src/services/levelTestStorage.ts';
 import { fetchLearning } from '../src/services/moduleRequest.ts';
 
@@ -49,6 +51,42 @@ test('every existing curriculum grammar link resolves to its own lesson without 
     }
     for (const legacy of LEVEL_GRAMMAR[level]) assert.ok(lessons.some(lesson => lesson.id === legacy.id), `preserve ${legacy.id}`);
   }
+});
+
+test('global search returns one canonical grammar result per lesson and retains both sets of examples', async () => {
+  const { globalSearchService } = await import('../src/services/globalSearchService.ts');
+  const lessons = (['A1', 'A2', 'B1', 'B2'] as const).flatMap(level => getGrammarLessons(level));
+  const topics = globalSearchService.getAllGrammarTopics();
+  assert.deepEqual(topics.map(topic => topic.id).sort(), lessons.map(lesson => lesson.id).sort());
+  assert.equal(new Set(topics.map(topic => topic.id)).size, topics.length);
+
+  const results = globalSearchService.search('Konjunktiv', 'grammar', 'B1');
+  assert.equal(results.length, 1);
+  assert.equal(results[0].id, 'b1-konjunktiv-ii');
+  const topic = topics.find(item => item.id === 'b1-konjunktiv-ii')!;
+  const legacy = LEVEL_GRAMMAR.B1.find(item => item.id === topic.id)!;
+  const curriculum = CURRICULUM_TOPICS.find(item => item.id === 'b1-gram-1')!;
+  for (const example of legacy.examples) assert.ok(topic.examples.some(item => item.german === example.german));
+  assert.ok(topic.examples.some(item => item.german === curriculum.sampleSentence));
+});
+
+test('every curriculum writing link opens its matching task instead of the previous draft', () => {
+  const expected: Record<string, string> = {
+    'a1-writ-1': 'wr-a1-presentation', 'a1-writ-2': 'wr-a1-message',
+    'a2-writ-1': 'wr-a2-email', 'a2-writ-2': 'wr-a2-presentation',
+    'b1-writ-1': 'wr-b1-email', 'b1-writ-2': 'wr-b1-presentation',
+    'b2-writ-1': 'wr-b2-email', 'b2-writ-2': 'wr-b2-presentation',
+  };
+  for (const topic of CURRICULUM_TOPICS.filter(topic => topic.section === 'writing')) {
+    const prompts = [...COMPREHENSIVE_WRITING_PROMPTS[topic.level], ...LEVEL_WRITING_PROMPTS[topic.level]];
+    const selected = selectWritingPromptId(prompts, topic.id, prompts[0].id);
+    assert.equal(selected, expected[topic.id], topic.germanTitle);
+    assert.equal(prompts.find(prompt => prompt.id === selected)?.level, topic.level);
+  }
+  const prompts = [...COMPREHENSIVE_WRITING_PROMPTS.B1, ...LEVEL_WRITING_PROMPTS.B1];
+  assert.equal(selectWritingPromptId(prompts, undefined, 'wr-b1-email'), 'wr-b1-email');
+  assert.equal(selectWritingPromptId(prompts, 'wr-b1-presentation', 'wr-b1-email'), 'wr-b1-presentation');
+  assert.equal(selectWritingPromptId(prompts, 'a1-writ-1', 'wr-b1-email'), 'wr-b1-email');
 });
 
 test('level test resumes valid answers but rejects invalid saved answer indices and false completion', () => {

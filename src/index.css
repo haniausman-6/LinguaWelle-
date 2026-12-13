@@ -162,6 +162,7 @@
   .lw-topbar-actions { gap: 8px; }
   .lw-level-picker select { width: 70px; color: transparent; }
   .lw-level-picker select option { color: #77558d; }
+  .lw-level-picker::after { content: ''; position: absolute; right: 12px; width: 5px; height: 5px; border-right: 1.5px solid #77558d; border-bottom: 1.5px solid #77558d; transform: translateY(-2px) rotate(45deg); pointer-events: none; }
   .lw-level-current { display: block; position: absolute; right: 32px; font-size: 13px; font-weight: 700; color: #77558d; pointer-events: none; }
   .lw-mobile-tabs { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); flex-shrink: 0; padding: 5px 8px max(5px,env(safe-area-inset-bottom)); background: #fffcff; border-top: 1px solid #e9deeb; z-index: 20; }
   .lw-mobile-tabs a, .lw-mobile-tabs button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 51px; font-size: 9px; color: #8c7b94; border-radius: 12px; }

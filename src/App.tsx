@@ -43,7 +43,7 @@ import { AudioVisualizer } from './components/AudioVisualizer.tsx';
 import { PronunciationGuideModal } from './components/PronunciationGuideModal.tsx';
 import { StuckHelperModal } from './components/StuckHelperModal.tsx';
 import { SessionRecapModal } from './components/SessionRecapModal.tsx';
-import { SCENARIOS, ScenarioSelector } from './components/ScenarioSelector.tsx';
+import { SCENARIOS, ScenarioSelector, getScenarioForCurriculumTopic } from './components/ScenarioSelector.tsx';
 import { LevelSelector } from './components/LevelSelector.tsx';
 import { CustomTopicModal } from './components/CustomTopicModal.tsx';
 import { HomeDashboardView } from './components/HomeDashboardView.tsx';
@@ -90,6 +90,7 @@ export default function App() {
   };
   const [showDailyPracticeModal, setShowDailyPracticeModal] = useState<boolean>(false);
   const [curriculumTopicId, setCurriculumTopicId] = useState<string | undefined>(topicFromHash);
+  const openedSpeakingTopic = useRef<string | null>(null);
 
   // Messages & Conversation state
   const [messages, setMessages] = useState<Message[]>([]);
@@ -212,6 +213,21 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (activeActivity !== 'dialogue' || !curriculumTopicId) {
+      openedSpeakingTopic.current = null;
+      return;
+    }
+    const routeKey = `${currentLevel}:${curriculumTopicId}`;
+    if (openedSpeakingTopic.current === routeKey) return;
+    const scenario = getScenarioForCurriculumTopic(curriculumTopicId);
+    if (scenario) {
+      openedSpeakingTopic.current = routeKey;
+      setCurrentScenario(scenario);
+      startScenario(scenario, currentLevel);
+    }
+  }, [activeActivity, currentLevel, curriculumTopicId]);
+
   const startScenario = (scenario: Scenario, level: CEFRLevel = currentLevel) => {
     conversationEpoch.current += 1;
     reviewedEpoch.current = null;
@@ -249,11 +265,15 @@ export default function App() {
 
   const handleScenarioChange = (scenario: Scenario) => {
     if (scenario.id === currentScenario.id) return;
+    setCurriculumTopicId(undefined);
+    window.history.replaceState(null, '', activityHash('dialogue'));
     setCurrentScenario(scenario);
     startScenario(scenario, currentLevel);
   };
 
   const handleChooseCustomTopic = async (topicString: string, practiceLevel: CEFRLevel = currentLevel) => {
+    setCurriculumTopicId(undefined);
+    if (activeActivityRef.current === 'dialogue') window.history.replaceState(null, '', activityHash('dialogue'));
     const requestEpoch = ++conversationEpoch.current;
     reviewedEpoch.current = null;
     setIsCreatingCustomTopic(true);
@@ -372,6 +392,7 @@ export default function App() {
     setCurrentLevel(newLevel);
     setCurrentAssessedLevel(newLevel);
     setCurriculumTopicId(undefined);
+    window.history.replaceState(null, '', activityHash(activeActivity));
     setTutorErrorMessage(null);
     if (currentScenario.isCustom && currentScenario.customTopic) {
       handleChooseCustomTopic(currentScenario.customTopic, newLevel);
@@ -706,7 +727,7 @@ export default function App() {
           {/* Subheader: Scenarios & Mode Bar */}
           <div
             id="scenario-bar-container"
-            className="shrink-0 bg-white/80 dark:bg-stone-900/70 border-b border-stone-200/60 dark:border-stone-800/80 px-3 sm:px-6 py-1.5 sm:py-2 flex items-start justify-between gap-2 max-h-36 overflow-y-auto"
+            className="shrink-0 bg-white/80 dark:bg-stone-900/70 border-b border-stone-200/60 dark:border-stone-800/80 px-3 sm:px-6 py-1.5 sm:py-2 flex items-start justify-between gap-2 sm:max-h-36 sm:overflow-y-auto"
           >
             <div className="flex items-start gap-1.5 min-w-0 flex-1">
               <span className="text-stone-400 dark:text-stone-500 font-bold uppercase tracking-wider text-[10px] hidden xs:inline shrink-0">
@@ -720,7 +741,7 @@ export default function App() {
               />
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0 pl-1">
+            <div className={`items-center gap-1.5 shrink-0 pl-1 ${visualizerState === 'idle' ? 'hidden sm:flex' : 'flex'}`}>
               <AudioVisualizer state={visualizerState} />
             </div>
           </div>
@@ -990,7 +1011,7 @@ export default function App() {
             >
               <HelpCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span className="hidden sm:inline">Wie sagt man...?</span>
-              <span className="sm:hidden text-xs">Hilfe</span>
+              <span className="sm:hidden text-xs">Help</span>
             </button>
 
             {/* Text input form fallback */}
@@ -1004,13 +1025,14 @@ export default function App() {
             >
               <input
                 id="message-input-field"
+                aria-label="Your message in German"
                 type="text"
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
                 placeholder={
                   isListening
-                    ? 'Speaking German...'
-                    : 'Speak or type German...'
+                    ? 'Listening…'
+                    : 'Type German…'
                 }
                 disabled={isProcessing}
                 className="w-full min-h-[46px] px-3 sm:px-4 py-2 rounded-xl bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-base sm:text-sm text-stone-900 dark:text-stone-100 placeholder-stone-400 dark:placeholder-stone-500 focus:outline-hidden focus:ring-2 focus:ring-amber-500 transition-all min-w-0"
@@ -1028,7 +1050,7 @@ export default function App() {
           </div>
 
           {/* Quick Helper Links / Micro-Guides */}
-          <div className="flex items-center justify-between text-[11px] text-stone-500 dark:text-stone-400 px-0.5 gap-2">
+          <div className="hidden sm:flex items-center justify-between text-[11px] text-stone-500 dark:text-stone-400 px-0.5 gap-2">
             <div className="flex items-center gap-1.5 min-w-0 truncate">
               {isListening ? (
                 <span className="text-emerald-700 dark:text-emerald-400 font-semibold truncate">
@@ -1100,7 +1122,7 @@ export default function App() {
       )}
       {activeActivity === 'writing' && (
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <WritingView key={currentLevel} currentLevel={currentLevel} />
+          <WritingView key={currentLevel} currentLevel={currentLevel} initialTopicId={curriculumTopicId} />
         </div>
       )}
       {activeActivity === 'listening' && (
@@ -1133,6 +1155,7 @@ export default function App() {
             key={currentLevel}
             currentLevel={currentLevel}
             onAdvanceLevel={handleLevelChange}
+            onNavigateActivity={handleNavigateActivity}
           />
         </div>
       )}

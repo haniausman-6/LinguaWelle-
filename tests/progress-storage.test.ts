@@ -97,3 +97,24 @@ test('progress includes real level-test and writing scores only for the selected
   assert.equal(snapshot.skillStats.find(skill => skill.id === 'writing')?.score, 80);
   assert.equal(snapshot.skillStats.find(skill => skill.id === 'writing')?.count, 1);
 });
+
+test('saved daily writing awaiting feedback is visible without inventing a score', () => {
+  values.set('linguawelle_writing_reviews_v1', '[]');
+  const pending = {
+    id: 'daily-pending-writing', date: '2026-12-13', level: 'B1', finished: true,
+    questions: [], cards: [], answers: {}, vocab: {}, writingSkipped: true,
+    text: 'Liebe Frau Weber, leider kann ich morgen nicht am Deutschkurs teilnehmen.',
+    writing: { title: 'A change of plans', instructions: 'Write an email.', points: ['Explain why.'], words: '100–120 words' },
+  };
+  values.set('linguawelle_daily_v1_B1', JSON.stringify([pending]));
+  const snapshot = getLearningSnapshot('B1');
+  const writing = snapshot.skillStats.find(skill => skill.id === 'writing');
+  assert.equal(snapshot.pendingWritingDrafts, 1);
+  assert.equal(writing?.pendingCount, 1);
+  assert.equal(writing?.score, null);
+  assert.equal(writing?.count, 0);
+  assert.equal(writing?.activity, 'daily-adaptive');
+  assert.equal(getLearningSnapshot('A2').pendingWritingDrafts, 0);
+  values.set('linguawelle_daily_v1_B1', JSON.stringify([{ ...pending, text: '  ' }]));
+  assert.equal(getLearningSnapshot('B1').pendingWritingDrafts, 0);
+});

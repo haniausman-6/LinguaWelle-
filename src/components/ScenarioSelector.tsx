@@ -333,6 +333,27 @@ export function getScenarioStarterPhrases(scenario: Scenario, level: CEFRLevel):
   return scenario.levelContent?.[level]?.starterUserPhrases || scenario.starterUserPhrases;
 }
 
+/** Direct curriculum links should open the conversation they describe. */
+export function getScenarioForCurriculumTopic(topicId?: string): Scenario | undefined {
+  const scenarioIds: Record<string, string> = {
+    'a1-spk-1': 'casual', 'a1-spk-2': 'cafe',
+    'a2-spk-1': 'casual', 'a2-spk-2': 'doctor',
+    'b1-spk-1': 'interview',
+  };
+  if (topicId === 'b2-spk-1') return {
+    id: 'curriculum-b2-spk-1', title: 'Business negotiation', germanTitle: 'Strategiemeeting & Verhandlung',
+    description: 'Discuss proposals, respond to objections, and agree on a compromise.',
+    iconName: 'Briefcase', isCustom: true, customTopic: 'Strategiemeeting und Vertragsverhandlung',
+    initialPrompt: 'Guten Tag! Wir möchten heute die Bedingungen unserer Zusammenarbeit besprechen. Unser Vorschlag ist eine Laufzeit von zwei Jahren. Welche Punkte sind Ihnen besonders wichtig?',
+    starterUserPhrases: [
+      'Grundsätzlich klingt Ihr Vorschlag interessant. Allerdings würde ich gern über die Vertragslaufzeit sprechen.',
+      'Wenn Sie uns bei den Zahlungsbedingungen entgegenkommen, könnten wir einer längeren Laufzeit zustimmen.',
+      'Ich verstehe Ihre Bedenken. Vielleicht könnten wir zunächst eine sechsmonatige Testphase vereinbaren.',
+    ],
+  };
+  return topicId ? SCENARIOS.find(scenario => scenario.id === scenarioIds[topicId]) : undefined;
+}
+
 interface ScenarioSelectorProps {
   currentScenario: Scenario;
   currentLevel?: CEFRLevel;
@@ -369,10 +390,21 @@ export const ScenarioSelector: React.FC<ScenarioSelectorProps> = ({
   const isCustomTopicActive = Boolean(currentScenario.isCustom);
 
   return (
-    <div
-      id="scenario-selector"
-      className="flex flex-wrap items-center gap-2 py-0.5"
-    >
+    <div id="scenario-selector" className="min-w-0 w-full">
+      <div className="flex sm:hidden items-end gap-2">
+        <label className="flex-1 min-w-0 text-xs text-stone-600">
+          <span className="block mb-1.5 font-semibold">Conversation topic</span>
+          <select aria-label="Conversation topic" className="lw-input !text-sm" value={isCustomTopicActive ? 'custom' : currentScenario.id} disabled={disabled} onChange={event => {
+            const scenario = SCENARIOS.find(item => item.id === event.target.value);
+            if (scenario) onSelectScenario(scenario);
+          }}>
+            {isCustomTopicActive && <option value="custom">{currentScenario.germanTitle}</option>}
+            {SCENARIOS.map(scenario => <option key={scenario.id} value={scenario.id}>{scenario.title}</option>)}
+          </select>
+        </label>
+        {onOpenCustomTopicModal && <button type="button" className="lw-button-secondary !px-3 !text-xs shrink-0" disabled={disabled} onClick={onOpenCustomTopicModal} aria-label="Choose your own conversation topic"><Sparkles size={15} aria-hidden="true"/>Your topic</button>}
+      </div>
+      <div className="hidden sm:flex flex-wrap items-center gap-2 py-0.5">
       {/* Option: Choose Your Own Topic */}
       {onOpenCustomTopicModal && (
         <button
@@ -424,6 +456,7 @@ export const ScenarioSelector: React.FC<ScenarioSelectorProps> = ({
           </button>
         );
       })}
+      </div>
     </div>
   );
 };

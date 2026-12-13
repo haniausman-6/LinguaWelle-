@@ -68,6 +68,9 @@ export function DailyAdaptiveView({ level }: { level: CEFRLevel }) {
   const [reviewResults, setReviewResults] = useState(false);
   const requestController = useRef<AbortController | null>(null);
   const questionHeading = useRef<HTMLHeadingElement>(null);
+  const feedbackContainer = useRef<HTMLDivElement>(null);
+  const feedbackRequested = useRef(false);
+  const feedbackFrame = useRef<number | null>(null);
   const historyRef = useRef(history);
   const sessionRef = useRef(session);
   historyRef.current = history;
@@ -97,6 +100,29 @@ export function DailyAdaptiveView({ level }: { level: CEFRLevel }) {
   const sessionNumber = session ? [...history].reverse().findIndex(entry => entry.id === session.id) + 1 : completed.length + 1;
   const difficultyLabel = Object.values(stats).some(stat => stat.difficulty > 1) ? `Personalized ${level} · mixed strengths` : `Moderate ${level}`;
 
+  useEffect(() => {
+    if (!feedbackRequested.current) return;
+    feedbackRequested.current = false;
+    const feedback = feedbackContainer.current;
+    if (!feedback) return;
+    feedbackFrame.current = requestAnimationFrame(() => {
+      feedbackFrame.current = null;
+      if (!feedback.isConnected) return;
+      feedback.focus({ preventScroll: true });
+      feedback.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    });
+    return () => {
+      if (feedbackFrame.current !== null) cancelAnimationFrame(feedbackFrame.current);
+      feedbackFrame.current = null;
+    };
+  }, [result, section, index, session?.id]);
+
+  function cancelFeedbackFocus() {
+    feedbackRequested.current = false;
+    if (feedbackFrame.current !== null) cancelAnimationFrame(feedbackFrame.current);
+    feedbackFrame.current = null;
+  }
+
   function save(next: DailySession) {
     const saved = persistDailySession(level, next, historyRef.current);
     historyRef.current = saved.history;
@@ -107,6 +133,7 @@ export function DailyAdaptiveView({ level }: { level: CEFRLevel }) {
   }
 
   function navigateSection(nextSection: DailySection, nextIndex = 0) {
+    cancelFeedbackFocus();
     setSection(nextSection);
     setIndex(nextIndex);
     setError('');
@@ -140,6 +167,7 @@ export function DailyAdaptiveView({ level }: { level: CEFRLevel }) {
 
   function checkAnswer() {
     if (!session || !item || !draft.trim() || (session.finished && !reviewResults)) return;
+    feedbackRequested.current = true;
     const correct = answersMatch(item.question, draft);
     if (result) {
       save({ ...session, answers: { ...session.answers, [item.originalIndex]: { ...result, retry: draft, retryCorrect: correct, revealed: true } } });
@@ -150,6 +178,12 @@ export function DailyAdaptiveView({ level }: { level: CEFRLevel }) {
       save({ ...session, answers: { ...session.answers, [item.originalIndex]: { answer: draft, correct } } });
     }
     setDraft(''); setTokens([]);
+  }
+
+  function revealSolution() {
+    if (!session || !item || !result) return;
+    feedbackRequested.current = true;
+    save({ ...session, answers: { ...session.answers, [item.originalIndex]: { ...result, revealed: true } } });
   }
 
   function reviewCard(known: boolean) {
@@ -201,6 +235,7 @@ export function DailyAdaptiveView({ level }: { level: CEFRLevel }) {
   }
 
   function openSession(entry: DailySession) {
+    cancelFeedbackFocus();
     setSession(entry); setReviewResults(false); setError('');
     setSection(entry.position?.section || 'grammar'); setIndex(entry.position?.index || 0);
   }
@@ -215,10 +250,10 @@ export function DailyAdaptiveView({ level }: { level: CEFRLevel }) {
             : <div><label htmlFor="daily-short-answer" className="block font-medium mb-2">Your answer</label><input id="daily-short-answer" value={draft} onChange={event => setDraft(event.target.value)} autoComplete="off" spellCheck={false} className="lw-input w-full rounded-xl border border-purple-200 p-3" placeholder="Type the missing form" lang="de" /><p className="mt-2 text-sm text-[#76627F]">A little less help, now that this topic is becoming familiar.</p></div>}
         <button type="submit" className={primary} disabled={!draft.trim()}><Check className="h-4 w-4" />{result ? 'Check my correction' : 'Check answer'}</button>
       </form>}
-      {result && <div aria-live="polite" className={`rounded-2xl p-5 space-y-3 ${result.correct || result.retryCorrect ? 'bg-[#DDF1E7]/70 border border-emerald-100' : 'bg-[#FCE5D8]/60 border border-orange-100'}`}>
-        <p className="font-semibold flex items-center gap-2">{result.correct || result.retryCorrect ? <CheckCircle2 className="h-5 w-5 shrink-0" /> : <RefreshCw className="h-5 w-5 shrink-0" />}{result.correct ? 'That’s right. Nicely done!' : result.retryCorrect ? 'You corrected it — well done!' : result.revealed ? 'Here’s how to get it right next time.' : 'Not quite. Give it another try.'}</p>
+      {result && <div ref={feedbackContainer} tabIndex={-1} aria-labelledby="daily-answer-feedback-title" aria-live="polite" className={`scroll-mt-4 rounded-2xl p-5 space-y-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#76627F] ${result.correct || result.retryCorrect ? 'bg-[#DDF1E7]/70 border border-emerald-100' : 'bg-[#FCE5D8]/60 border border-orange-100'}`}>
+        <p id="daily-answer-feedback-title" className="font-semibold flex items-center gap-2">{result.correct || result.retryCorrect ? <CheckCircle2 className="h-5 w-5 shrink-0" /> : <RefreshCw className="h-5 w-5 shrink-0" />}{result.correct ? 'That’s right. Nicely done!' : result.retryCorrect ? 'You corrected it — well done!' : result.revealed ? 'Here’s how to get it right next time.' : 'Not quite. Give it another try.'}</p>
         {!result.correct && <p className="text-sm"><span className="font-semibold">Your first answer:</span> {result.answer}</p>}
-        {!result.correct && !result.revealed && !result.retry && <><p className="text-sm leading-6">{question.hint || 'Read the complete sentence again. Check how the words fit together before trying a different answer.'}</p><button className={secondary} onClick={() => session && item && save({ ...session, answers: { ...session.answers, [item.originalIndex]: { ...result, revealed: true } } })}>Show answer & explanation</button></>}
+        {!result.correct && !result.revealed && !result.retry && <><p className="text-sm leading-6">{question.hint || 'Read the complete sentence again. Check how the words fit together before trying a different answer.'}</p><button className={secondary} onClick={revealSolution}>Show answer & explanation</button></>}
         {(result.correct || result.revealed || !!result.retry) && <><p className="text-sm"><span className="font-semibold">Correct answer:</span> <span lang="de">{question.answer}</span></p><p className="text-sm leading-7">{question.explanation}</p><div className="rounded-xl bg-white/80 p-3 text-sm"><span className="block text-xs font-bold uppercase tracking-wider text-[#76627F] mb-1">In context</span><span lang="de">{question.example}</span></div>{!result.correct && <p className="text-xs leading-5 text-[#76627F]">Your first attempt counts for the score. Practising your correction helps you learn without changing the original result.</p>}</>}
       </div>}
     </div>;

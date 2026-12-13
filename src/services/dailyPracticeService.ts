@@ -9,6 +9,7 @@ import { mistakeStorage } from './mistakeStorage.ts';
 import { flashcardStorage } from './flashcardStorage.ts';
 import { exerciseProgressStorage } from './exerciseProgressStorage.ts';
 import { LEVEL_GRAMMAR } from '../data/levelCurriculum.ts';
+import { REVISION_EXAMPLES } from '../data/revisionExamples.ts';
 
 const PLAN_STORAGE_KEY = 'deutsch_daily_practice_plan_v1';
 const LEVEL_PLANS_STORAGE_KEY = 'linguawelle_daily_plans_by_level_v1';
@@ -54,13 +55,13 @@ export class DailyPracticeService {
       const legacy = raw ? JSON.parse(raw) : null;
       if (validPlan(legacy)) {
         if (!this.plansByLevel[legacy.level]) this.plansByLevel[legacy.level] = legacy;
-        this.cachedPlan = this.plansByLevel[legacy.level] || legacy;
+        this.cachedPlan = this.activePlan(this.plansByLevel[legacy.level] || legacy);
       }
     } catch (error) { console.warn('Could not read the previous study plan:', error); }
   }
 
   private savePlan(plan: DailyPracticePlan): void {
-    this.cachedPlan = plan;
+    this.cachedPlan = this.activePlan(plan);
     this.plansByLevel[plan.level] = plan;
     if (typeof window === 'undefined') return;
     try {
@@ -69,6 +70,28 @@ export class DailyPracticeService {
       localStorage.setItem(PLAN_STORAGE_KEY, JSON.stringify(plan));
     } catch (error) { console.warn('Could not save study plans:', error); }
     this.notifyListeners();
+  }
+
+  /** Hide untouched demonstration mistakes from older plans without rewriting them. */
+  private activePlan(plan: DailyPracticePlan): DailyPracticePlan {
+    const exampleIds = new Set(REVISION_EXAMPLES.map(example => example.id));
+    const genuineIds = new Set(mistakeStorage.getLearnerMistakes().map(mistake => mistake.id));
+    const items = plan.items.filter(item => {
+      const mistakeId = item.mistakeId || (item.id.startsWith('daily-weakpoint-') ? item.id.slice('daily-weakpoint-'.length) : '');
+      return !exampleIds.has(mistakeId) || genuineIds.has(mistakeId);
+    });
+    if (items.length === plan.items.length) return plan;
+    const revision = items.find(item => item.category === 'weak_point_revision');
+    return {
+      ...plan,
+      items,
+      headline: /^Today's (Focus:|Daily Path:)/.test(plan.headline)
+        ? `Today's study plan: ${plan.level}` : plan.headline,
+      summary: /^(We noticed |Your error rate is low!)/.test(plan.summary)
+        ? 'A balanced plan based on your saved learning. Choose an activity and take one small step today.' : plan.summary,
+      focusArea: /^(Targeted Revision \(|Balanced )/.test(plan.focusArea)
+        ? revision?.targetConcept ? `Targeted Revision (${revision.targetConcept})` : `Balanced ${plan.level} practice` : plan.focusArea,
+    };
   }
 
   private notifyListeners(): void {
@@ -93,7 +116,7 @@ export class DailyPracticeService {
    */
   public getPlan(level: CEFRLevel, forceRefresh = false): DailyPracticePlan {
     const today = localDate();
-    this.cachedPlan = this.plansByLevel[level] || null;
+    this.cachedPlan = this.plansByLevel[level] ? this.activePlan(this.plansByLevel[level]!) : null;
 
     // If cached plan matches today's date and same level, reuse it unless forceRefresh
     if (
@@ -309,9 +332,12 @@ export class DailyPracticeService {
   public markItemCompleted(itemId: string): void {
     if (!this.cachedPlan) return;
     if (!this.cachedPlan.completedItemIds.includes(itemId)) {
+      // Completion updates retain the original plan items, including legacy examples.
+      // activePlan supplies the corrected presentation whenever the plan is read.
+      const storedPlan = this.plansByLevel[this.cachedPlan.level] || this.cachedPlan;
       const updated: DailyPracticePlan = {
-        ...this.cachedPlan,
-        completedItemIds: [...this.cachedPlan.completedItemIds, itemId],
+        ...storedPlan,
+        completedItemIds: [...storedPlan.completedItemIds, itemId],
       };
       this.savePlan(updated);
     }

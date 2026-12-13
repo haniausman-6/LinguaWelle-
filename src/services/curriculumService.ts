@@ -4,10 +4,22 @@ import {
   CurriculumSectionId,
   CurriculumTopicStatus,
   CurriculumLevelProgress,
+  ExerciseProgressRecord,
 } from '../types.ts';
 import { CURRICULUM_TOPICS, CURRICULUM_SECTIONS } from '../data/curriculumData.ts';
+import { LEVEL_READINGS } from '../data/levelCurriculum.ts';
 import { exerciseProgressStorage } from './exerciseProgressStorage.ts';
 import { mistakeStorage } from './mistakeStorage.ts';
+import { listeningStorage } from './listeningStorage.ts';
+
+// These authored passages are the exact lessons described by these curriculum cards.
+// Other reading topics and generated passages must not inherit their progress.
+const READING_LESSON_BY_TOPIC: Record<string, string> = {
+  'a1-read-1': 'read-a1',
+  'a2-read-1': 'read-a2',
+  'b1-read-1': 'read-b1',
+  'b2-read-1': 'read-b2',
+};
 
 class CurriculumService {
   /**
@@ -41,16 +53,51 @@ class CurriculumService {
     return CURRICULUM_TOPICS.find((t) => t.id === id);
   }
 
+  private getTopicEvidence(topic: CurriculumTopic) {
+    const savedTopic = exerciseProgressStorage.getRecord(topic.id);
+    const direct = savedTopic?.level === topic.level ? savedTopic : undefined;
+    const lessonQuestionIds: string[][] = [];
+    if (topic.section === 'reading') {
+      const passage = LEVEL_READINGS[topic.level];
+      if (passage?.id === READING_LESSON_BY_TOPIC[topic.id]) {
+        lessonQuestionIds.push(passage.questions.map((_, index) => `reading-${passage.id}-q${index}`));
+      }
+    } else if (topic.section === 'listening') {
+      for (const item of listeningStorage.getItemsForLevel(topic.level)) {
+        if (item.topicId === topic.id && Array.isArray(item.questions) && item.questions.length) {
+          lessonQuestionIds.push(item.questions.map(question => `${item.id}-${question.id}`));
+        }
+      }
+    }
+    const linkedLessons = lessonQuestionIds.map(ids => ids.map(id => {
+      const record = exerciseProgressStorage.getRecord(id);
+      const expectedActivity = topic.section === 'reading' ? 'lesen' : 'hoeren';
+      return record?.level === topic.level && record.activityType === expectedActivity ? record : undefined;
+    }));
+    const records = [direct, ...linkedLessons.flat()].filter((record): record is ExerciseProgressRecord => record !== undefined && record.timesAttempted > 0);
+    return {
+      hasAttempts: records.length > 0,
+      needsReview: records.some(record => record.masteryStatus === 'needs_review'),
+      // Answering three different questions once is one pass, not repeated mastery.
+      mastered: direct?.masteryStatus === 'mastered' || linkedLessons.some(lesson => lesson.length > 0
+        && lesson.every(record => record?.masteryStatus === 'mastered' && record.consecutiveCorrect >= 2)),
+      lastAttemptedAt: records.reduce((latest, record) => record.lastAttemptedAt > latest ? record.lastAttemptedAt : latest, ''),
+    };
+  }
+
   /**
    * Determine dynamic status of a topic based on real storage history
    */
   public getTopicStatus(topic: CurriculumTopic): CurriculumTopicStatus {
-    const record = exerciseProgressStorage.getRecord(topic.id);
+    const evidence = this.getTopicEvidence(topic);
     const unmasteredMistakes = mistakeStorage.getUnmasteredMistakes();
 
     // Check if any active mistakes match this topic's concepts or context
-    const hasActiveMistake = unmasteredMistakes.some(
+    // Comprehension is linked to an exact passage/audio above. Generic terms such as
+    // "Leseverstehen" must not mark every reading lesson as needing practice.
+    const hasActiveMistake = !['reading', 'listening'].includes(topic.section) && unmasteredMistakes.some(
       (m) =>
+        m.level === topic.level &&
         topic.targetConcepts.some((c) =>
           m.concept.toLowerCase().includes(c.toLowerCase()) ||
           m.userMistake.toLowerCase().includes(c.toLowerCase()) ||
@@ -58,24 +105,22 @@ class CurriculumService {
         )
     );
 
-    if (hasActiveMistake || (record && record.masteryStatus === 'needs_review')) {
+    if (hasActiveMistake || evidence.needsReview) {
       return 'needs_practice';
     }
 
-    if (record) {
-      if (record.masteryStatus === 'mastered') {
+    if (evidence.hasAttempts) {
+      if (evidence.mastered) {
         return 'mastered';
       }
-      if (record.timesAttempted > 0) {
-        return 'learning';
-      }
+      return 'learning';
     }
 
     // If not started yet, check if this is the "Up Next" topic in sequence
     const levelTopics = this.getTopicsForLevel(topic.level);
     const firstUnfinished = levelTopics.find((t) => {
-      const rec = exerciseProgressStorage.getRecord(t.id);
-      return !rec || rec.masteryStatus !== 'mastered';
+      const topicEvidence = this.getTopicEvidence(t);
+      return !topicEvidence.mastered || topicEvidence.needsReview;
     });
 
     if (firstUnfinished && firstUnfinished.id === topic.id) {
@@ -114,7 +159,7 @@ class CurriculumService {
 
     topics.forEach((topic) => {
       const status = this.getTopicStatus(topic);
-      const record = exerciseProgressStorage.getRecord(topic.id);
+      const evidence = this.getTopicEvidence(topic);
 
       if (status === 'mastered') {
         masteredCount++;
@@ -126,8 +171,8 @@ class CurriculumService {
       }
 
       // Check for currently learning candidate
-      if (record && record.masteryStatus !== 'mastered') {
-        const time = new Date(record.lastAttemptedAt).getTime();
+      if (evidence.hasAttempts && status !== 'mastered') {
+        const time = new Date(evidence.lastAttemptedAt).getTime();
         if (time > latestActivityTimestamp) {
           latestActivityTimestamp = time;
           currentlyLearningTopic = topic;

@@ -839,6 +839,7 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
                     </span>
                     <button
                       type="button"
+                      aria-label={`Listen to the German example sentence for ${currentCard.german}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         playAudio(currentCard.exampleSentence);

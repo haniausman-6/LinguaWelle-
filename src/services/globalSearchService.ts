@@ -2,7 +2,6 @@ import {
   CEFRLevel,
   FlashcardItem,
   ExerciseItem,
-  GrammarTopic,
   GlobalSearchResultItem,
   GlobalSearchVocabularyItem,
   GlobalSearchGrammarItem,
@@ -10,8 +9,8 @@ import {
   GlobalSearchResultType,
 } from '../types.ts';
 import { flashcardStorage } from './flashcardStorage.ts';
-import { LEVEL_VOCABULARY, LEVEL_GRAMMAR, LEVEL_EXERCISES } from '../data/levelCurriculum.ts';
-import { CURRICULUM_TOPICS } from '../data/curriculumData.ts';
+import { LEVEL_VOCABULARY, LEVEL_EXERCISES } from '../data/levelCurriculum.ts';
+import { getGrammarLessons } from '../data/grammarLessons.ts';
 import { mistakeStorage } from './mistakeStorage.ts';
 
 const RECENT_SEARCHES_KEY = 'deutsch_recent_searches_v1';
@@ -192,9 +191,10 @@ class GlobalSearchService {
       'b2-nomen-verb': ['ex-b2-2'],
     };
 
-    // 1. From LEVEL_GRAMMAR
+    // Use the same canonical lessons as GrammarView, including curriculum examples.
+    // Legacy and curriculum IDs for one lesson must produce one search result.
     for (const lvl of allLevels) {
-      const topics: GrammarTopic[] = LEVEL_GRAMMAR[lvl] || [];
+      const topics = getGrammarLessons(lvl);
       const exercisesForLevel: ExerciseItem[] = LEVEL_EXERCISES[lvl] || [];
 
       for (const t of topics) {
@@ -219,30 +219,6 @@ class GlobalSearchService {
           keyRule: t.keyRule,
           examples: t.examples || [],
           relatedExercises: finalExercises,
-        });
-      }
-    }
-
-    // 2. Also incorporate curriculum grammar topics from CURRICULUM_TOPICS
-    const currGrammar = CURRICULUM_TOPICS.filter((t) => t.section === 'grammar');
-    for (const cg of currGrammar) {
-      if (!grammarMap.has(cg.id)) {
-        const exercisesForLevel = LEVEL_EXERCISES[cg.level] || [];
-        grammarMap.set(cg.id, {
-          id: cg.id,
-          type: 'grammar',
-          level: cg.level,
-          title: cg.title,
-          germanTitle: cg.germanTitle,
-          explanationEnglish: cg.description,
-          keyRule: cg.learningGoals.join('; '),
-          examples: [
-            {
-              german: cg.sampleSentence,
-              english: cg.sampleTranslation,
-            },
-          ],
-          relatedExercises: exercisesForLevel.slice(0, 2),
         });
       }
     }

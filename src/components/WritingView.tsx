@@ -35,6 +35,7 @@ import {
 } from '../types.ts';
 import { COMPREHENSIVE_WRITING_PROMPTS, WRITING_CATEGORIES } from '../data/writingData.ts';
 import { LEVEL_WRITING_PROMPTS } from '../data/levelCurriculum.ts';
+import { selectWritingPromptId } from '../data/writingTopics.ts';
 import { CEFR_LEVELS } from '../data/levels.ts';
 import { mistakeStorage } from '../services/mistakeStorage.ts';
 import { exerciseProgressStorage } from '../services/exerciseProgressStorage.ts';
@@ -42,6 +43,7 @@ import { achievementService } from '../services/achievementService.ts';
 
 interface WritingViewProps {
   currentLevel: CEFRLevel;
+  initialTopicId?: string;
 }
 
 type SavedWritingFeedback = { feedback: WritingEvaluationFeedback; submittedText: string; completedAt: string };
@@ -60,7 +62,7 @@ function readNotebook(level: CEFRLevel): WritingNotebook {
   } catch { return { drafts: {}, prompts: [], assessments: {} }; }
 }
 
-export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
+export const WritingView: React.FC<WritingViewProps> = ({ currentLevel, initialTopicId }) => {
   // Combine comprehensive prompts with any curriculum prompts
   const getInitialPrompts = (level: CEFRLevel): WritingPrompt[] => {
     const comprehensive = COMPREHENSIVE_WRITING_PROMPTS[level] || [];
@@ -83,7 +85,7 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
 
   const [prompts, setPrompts] = useState<WritingPrompt[]>(() => getInitialPrompts(currentLevel));
   const [selectedCategory, setSelectedCategory] = useState<WritingTaskCategory | 'all'>('all');
-  const [selectedPromptId, setSelectedPromptId] = useState<string>(readNotebook(currentLevel).selectedPromptId || prompts[0]?.id || '');
+  const [selectedPromptId, setSelectedPromptId] = useState<string>(() => selectWritingPromptId(prompts, initialTopicId, readNotebook(currentLevel).selectedPromptId));
   const [userText, setUserText] = useState<string>(() => readNotebook(currentLevel).drafts[selectedPromptId] || '');
   const [notebookLevel, setNotebookLevel] = useState(currentLevel);
   const [draftSaved, setDraftSaved] = useState(true);
@@ -105,13 +107,13 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
     return unsub;
   }, []);
 
-  // Update prompt collection when CEFR level changes
+  // A curriculum link opens its own task and restores that task's saved draft.
   useEffect(() => {
     const levelPrompts = getInitialPrompts(currentLevel);
     setPrompts(levelPrompts);
     setSelectedCategory('all');
     const saved = readNotebook(currentLevel);
-    const promptId = levelPrompts.some(p => p.id === saved.selectedPromptId) ? saved.selectedPromptId! : levelPrompts[0]?.id || '';
+    const promptId = selectWritingPromptId(levelPrompts, initialTopicId, saved.selectedPromptId);
     setSelectedPromptId(promptId);
     setUserText(saved.drafts[promptId] || '');
     setNotebookLevel(currentLevel);
@@ -119,7 +121,7 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
     const assessment = saved.assessments[promptId];
     setEvaluation(assessment && assessment.submittedText === saved.drafts[promptId] ? assessment.feedback : null);
     setGenerationNotice(null);
-  }, [currentLevel]);
+  }, [currentLevel, initialTopicId]);
 
   useEffect(() => {
     if (notebookLevel !== currentLevel || !selectedPromptId) return;
@@ -385,6 +387,8 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
 
   const insertPhraseIntoDraft = (germanText: string, index: number) => {
     setUserText((prev) => (prev ? `${prev.trim()}\n${germanText}` : germanText));
+    setEvaluation(null);
+    setEvaluationError(null);
     setCopiedPhraseIndex(index);
     setTimeout(() => setCopiedPhraseIndex(null), 1500);
   };
@@ -980,25 +984,27 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
                 <span>Useful Key Phrases for this Task</span>
               </span>
               <p className="text-xs text-stone-500 dark:text-stone-400">
-                Click any phrase to append it directly into your writing draft:
+                Tap a phrase to add it to your writing draft:
               </p>
               <div className="space-y-2">
                 {activePrompt.keyPhrases.map((phrase, idx) => (
-                  <div
+                  <button
+                    type="button"
                     key={idx}
                     onClick={() => insertPhraseIntoDraft(phrase.german, idx)}
-                    className="p-3 rounded-xl border border-stone-100 dark:border-stone-800 bg-stone-50 dark:bg-stone-800 hover:border-amber-300 dark:hover:border-amber-700 cursor-pointer transition-all text-xs group"
+                    aria-label={`Insert phrase into draft: ${phrase.german}`}
+                    className="block w-full p-3 rounded-xl border border-stone-100 dark:border-stone-800 bg-stone-50 dark:bg-stone-800 hover:border-amber-300 dark:hover:border-amber-700 cursor-pointer transition-all text-xs text-left"
                   >
-                    <div className="font-bold text-stone-900 dark:text-stone-100 flex items-center justify-between">
+                    <span className="font-bold text-stone-900 dark:text-stone-100 flex items-center justify-between gap-2">
                       <span>{phrase.german}</span>
-                      <span className="text-[10px] text-amber-700 dark:text-amber-400 opacity-0 group-hover:opacity-100 transition-opacity font-semibold">
+                      <span className="text-[10px] text-amber-700 dark:text-amber-400 font-semibold shrink-0">
                         {copiedPhraseIndex === idx ? 'Inserted ✓' : '+ Insert'}
                       </span>
-                    </div>
-                    <div className="text-stone-500 dark:text-stone-400 mt-0.5">
+                    </span>
+                    <span className="block text-stone-500 dark:text-stone-400 mt-0.5">
                       = {phrase.english}
-                    </div>
-                  </div>
+                    </span>
+                  </button>
                 ))}
               </div>
             </div>

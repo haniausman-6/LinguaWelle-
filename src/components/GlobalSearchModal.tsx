@@ -481,59 +481,65 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                 if (item.type === 'vocabulary') {
                   const vocab = item as GlobalSearchVocabularyItem;
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={vocab.id}
+                      aria-pressed={isSelected}
+                      aria-controls="global-search-detail"
                       onClick={() => setSelectedItemId(vocab.id)}
-                      className={`p-3 rounded-xl border text-left cursor-pointer transition-all active:scale-[0.99] space-y-1.5 ${
+                      className={`block w-full p-3 rounded-xl border text-left cursor-pointer transition-all active:scale-[0.99] space-y-1.5 ${
                         isSelected
                           ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-400 dark:border-amber-700 shadow-2xs'
                           : 'bg-white dark:bg-stone-800/60 border-stone-200 dark:border-stone-800 hover:border-amber-300'
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-1.5">
-                        <div className="font-bold text-stone-900 dark:text-stone-100 text-sm flex items-center gap-1.5 flex-wrap">
+                      <span className="flex items-start justify-between gap-1.5">
+                        <span className="font-bold text-stone-900 dark:text-stone-100 text-sm flex items-center gap-1.5 flex-wrap">
                           <span>{vocab.german}</span>
                           {vocab.isUserCreated && (
                             <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-900/80 text-amber-900 dark:text-amber-200 font-bold flex items-center gap-0.5">
                               <Star className="w-2.5 h-2.5 fill-amber-500" /> My Card
                             </span>
                           )}
-                        </div>
+                        </span>
                         <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-stone-100 dark:bg-stone-700 text-stone-600 dark:text-stone-300 shrink-0">
                           {vocab.level}
                         </span>
-                      </div>
+                      </span>
 
-                      <div className="text-xs text-stone-600 dark:text-stone-300 flex items-center justify-between">
+                      <span className="text-xs text-stone-600 dark:text-stone-300 flex items-center justify-between">
                         <span className="truncate">{vocab.english}</span>
                         {vocab.article && (
                           <span className="text-[11px] font-semibold text-stone-400 shrink-0 ml-1">
                             {vocab.article}
                           </span>
                         )}
-                      </div>
+                      </span>
 
-                      <div className="flex items-center justify-between text-[11px] pt-0.5">
+                      <span className="flex items-center justify-between text-[11px] pt-0.5">
                         {getMasteryBadge(vocab.masteryStatus, vocab.timesReviewed)}
                         <ChevronRight className="w-3.5 h-3.5 text-stone-400" />
-                      </div>
-                    </div>
+                      </span>
+                    </button>
                   );
                 }
 
                 if (item.type === 'grammar') {
                   const grammar = item as GlobalSearchGrammarItem;
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={grammar.id}
+                      aria-pressed={isSelected}
+                      aria-controls="global-search-detail"
                       onClick={() => setSelectedItemId(grammar.id)}
-                      className={`p-3 rounded-xl border text-left cursor-pointer transition-all active:scale-[0.99] space-y-1.5 ${
+                      className={`block w-full p-3 rounded-xl border text-left cursor-pointer transition-all active:scale-[0.99] space-y-1.5 ${
                         isSelected
                           ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-400 dark:border-amber-700 shadow-2xs'
                           : 'bg-white dark:bg-stone-800/60 border-stone-200 dark:border-stone-800 hover:border-amber-300'
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-1.5">
+                      <span className="flex items-start justify-between gap-1.5">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-400 flex items-center gap-1">
                           <Sliders className="w-3 h-3" />
                           <span>Grammar Topic</span>
@@ -541,37 +547,40 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                         <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-stone-100 dark:bg-stone-700 text-stone-600 dark:text-stone-300 shrink-0">
                           {grammar.level}
                         </span>
-                      </div>
+                      </span>
 
-                      <div className="font-bold text-stone-900 dark:text-stone-100 text-xs sm:text-sm">
+                      <span className="block font-bold text-stone-900 dark:text-stone-100 text-xs sm:text-sm">
                         {grammar.germanTitle || grammar.title}
-                      </div>
+                      </span>
 
-                      <div className="text-xs text-stone-500 dark:text-stone-400 line-clamp-2 leading-relaxed">
+                      <span className="text-xs text-stone-500 dark:text-stone-400 line-clamp-2 leading-relaxed">
                         {grammar.explanationEnglish}
-                      </div>
+                      </span>
 
-                      <div className="flex items-center justify-between text-[11px] text-stone-400 pt-0.5">
+                      <span className="flex items-center justify-between text-[11px] text-stone-400 pt-0.5">
                         <span>{grammar.relatedExercises.length} practice exercise(s)</span>
                         <ChevronRight className="w-3.5 h-3.5 text-stone-400" />
-                      </div>
-                    </div>
+                      </span>
+                    </button>
                   );
                 }
 
                 if (item.type === 'exercise') {
                   const ex = item as GlobalSearchExerciseItem;
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={ex.id}
+                      aria-pressed={isSelected}
+                      aria-controls="global-search-detail"
                       onClick={() => setSelectedItemId(ex.id)}
-                      className={`p-3 rounded-xl border text-left cursor-pointer transition-all active:scale-[0.99] space-y-1.5 ${
+                      className={`block w-full p-3 rounded-xl border text-left cursor-pointer transition-all active:scale-[0.99] space-y-1.5 ${
                         isSelected
                           ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-400 dark:border-amber-700 shadow-2xs'
                           : 'bg-white dark:bg-stone-800/60 border-stone-200 dark:border-stone-800 hover:border-amber-300'
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-1.5">
+                      <span className="flex items-start justify-between gap-1.5">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-400 flex items-center gap-1">
                           <CheckCircle2 className="w-3 h-3" />
                           <span>Exercise Drill</span>
@@ -579,16 +588,16 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                         <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-stone-100 dark:bg-stone-700 text-stone-600 dark:text-stone-300 shrink-0">
                           {ex.level}
                         </span>
-                      </div>
+                      </span>
 
-                      <div className="font-semibold text-stone-900 dark:text-stone-100 text-xs line-clamp-2">
+                      <span className="font-semibold text-stone-900 dark:text-stone-100 text-xs line-clamp-2">
                         "{ex.question}"
-                      </div>
+                      </span>
 
-                      <div className="text-[11px] text-stone-500 dark:text-stone-400">
+                      <span className="block text-[11px] text-stone-500 dark:text-stone-400">
                         {ex.instructionEnglish}
-                      </div>
-                    </div>
+                      </span>
+                    </button>
                   );
                 }
 
@@ -598,7 +607,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
           </div>
 
           {/* Right Column: Full Detailed Specification Panel */}
-          <div className="w-full md:w-7/12 lg:w-8/12 overflow-y-auto p-4 sm:p-6 bg-stone-50/50 dark:bg-stone-900/50 flex-1 space-y-5">
+          <div id="global-search-detail" className="w-full md:w-7/12 lg:w-8/12 overflow-y-auto p-4 sm:p-6 bg-stone-50/50 dark:bg-stone-900/50 flex-1 space-y-5">
             {!activeItem ? (
               <div className="h-full flex flex-col items-center justify-center text-center p-8 text-stone-400 space-y-2">
                 <Search className="w-12 h-12 text-stone-300 dark:text-stone-700" />
