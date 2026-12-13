@@ -1,4 +1,6 @@
-import React, { useState, useRef } from 'react';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog.ts';
+import { fetchLearning } from '../services/moduleRequest.ts';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   X,
   FileUp,
@@ -62,6 +64,10 @@ export const ImportVocabularyModal: React.FC<ImportVocabularyModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const docInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => { if (isOpen) setTargetLevel(currentLevel); }, [isOpen, currentLevel]);
+
+  useAccessibleDialog(isOpen, onClose, 'import-vocabulary-modal', !isExtracting);
+
   if (!isOpen) return null;
 
   const handleImageSelect = (file: File) => {
@@ -121,7 +127,7 @@ export const ImportVocabularyModal: React.FC<ImportVocabularyModalProps> = ({
         payload.documentText = documentText.trim();
       }
 
-      const res = await fetch('/api/vocabulary/extract-media', {
+      const res = await fetchLearning('/api/vocabulary/extract-media', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -268,7 +274,7 @@ export const ImportVocabularyModal: React.FC<ImportVocabularyModalProps> = ({
         </div>
 
         {/* Modal Body */}
-        <div className="p-5 max-h-[78vh] overflow-y-auto space-y-4">
+        <div className="p-5 max-h-[72dvh] overflow-y-auto space-y-4">
           {error && (
             <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200 flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />

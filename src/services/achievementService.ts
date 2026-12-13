@@ -12,6 +12,8 @@ const ACTIVITY_DATES_KEY = 'deutsch_activity_dates_v1';
 const SPEAKING_COUNT_KEY = 'deutsch_speaking_sessions_count_v1';
 const UNLOCKED_MILESTONES_KEY = 'deutsch_unlocked_milestones_v1';
 
+const activityDay = (date: Date): string => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
 class AchievementService {
   private static instance: AchievementService;
   private listeners: Set<() => void> = new Set();
@@ -76,18 +78,15 @@ class AchievementService {
   }
 
   private ensureInitialDate(): void {
-    // If the learner has existing records, seed today or the latest record date
+    // Restore activity only from dated attempts; opening the app is not practice.
     const allRecords = exerciseProgressStorage.getAllRecords();
     if (allRecords.length > 0 && this.activityDates.size === 0) {
       allRecords.forEach((r) => {
         if (r.lastAttemptedAt) {
-          const d = r.lastAttemptedAt.slice(0, 10);
-          this.activityDates.add(d);
+          const date = new Date(r.lastAttemptedAt);
+          if (!Number.isNaN(date.getTime())) this.activityDates.add(activityDay(date));
         }
       });
-      // Also add today
-      const today = new Date().toISOString().slice(0, 10);
-      this.activityDates.add(today);
       this.saveState();
     }
   }
@@ -121,7 +120,7 @@ class AchievementService {
    * Log an actual learning interaction on a given date to update activity records and streaks.
    */
   public recordActivity(activityType?: LearningActivitySource): void {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = activityDay(new Date());
     const hadToday = this.activityDates.has(today);
     this.activityDates.add(today);
 
@@ -136,7 +135,6 @@ class AchievementService {
   }
 
   public recordSpeakingSession(): void {
-    this.speakingSessionsCount += 1;
     this.recordActivity('sprechen');
     this.saveState();
     this.notifyListeners();
@@ -151,8 +149,10 @@ class AchievementService {
     }
 
     const dateStrings = Array.from(this.activityDates).sort().reverse();
-    const today = new Date().toISOString().slice(0, 10);
-    const yesterdayDate = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const today = activityDay(new Date());
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayDate = activityDay(yesterday);
 
     const hasToday = dateStrings.includes(today);
     const hasYesterday = dateStrings.includes(yesterdayDate);

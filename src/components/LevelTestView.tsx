@@ -1,20 +1,12 @@
-import React, { useState, useEffect } from 'react';
-import {
-  Award,
-  CheckCircle2,
-  XCircle,
-  HelpCircle,
-  ArrowRight,
-  RotateCcw,
-  Sparkles,
-  Loader2,
-  TrendingUp,
-} from 'lucide-react';
-import { CEFRLevel, LevelTestQuestion } from '../types.ts';
+import { buildDailyPractice, DAILY_TOPICS } from '../data/dailyPracticeBank.ts';
+import React, { useEffect, useState } from 'react';
+import { Award, CheckCircle2, XCircle, ArrowRight, ArrowLeft, RotateCcw, Sparkles, Loader2, BookOpen } from 'lucide-react';
+import type { CEFRLevel } from '../types.ts';
 import { LEVEL_TESTS } from '../data/levelCurriculum.ts';
-import { CEFR_LEVELS } from '../data/levels.ts';
 import { mistakeStorage } from '../services/mistakeStorage.ts';
 import { exerciseProgressStorage } from '../services/exerciseProgressStorage.ts';
+import { fetchLearning } from '../services/moduleRequest.ts';
+import { createLevelTestSession, isValidTestQuestions, loadLevelTest, saveLevelTest } from '../services/levelTestStorage.ts';
 
 interface LevelTestViewProps {
   currentLevel: CEFRLevel;
@@ -22,333 +14,112 @@ interface LevelTestViewProps {
   onNavigateActivity?: (activity: any) => void;
 }
 
-export const LevelTestView: React.FC<LevelTestViewProps> = ({
-  currentLevel,
-  onAdvanceLevel,
-  onNavigateActivity,
-}) => {
-  const [questions, setQuestions] = useState<LevelTestQuestion[]>(() => {
-    return LEVEL_TESTS[currentLevel] || [];
-  });
-  const levelInfo = CEFR_LEVELS[currentLevel];
-
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [userAnswers, setUserAnswers] = useState<Record<number, number>>({});
-  const [isSubmitted, setIsSubmitted] = useState(false);
-  const [isGeneratingTest, setIsGeneratingTest] = useState(false);
+export const LevelTestView: React.FC<LevelTestViewProps> = ({ currentLevel, onAdvanceLevel, onNavigateActivity }) => {
+  const [session, setSession] = useState(() => loadLevelTest(currentLevel, LEVEL_TESTS[currentLevel] || []));
+  const [isGenerating, setIsGenerating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-
-  const difficultySublevel = exerciseProgressStorage.getDifficultySublevel(`test-${currentLevel}`, currentLevel);
-
-  // Sync questions when level changes
+  const [saved, setSaved] = useState(true);
   useEffect(() => {
-    setQuestions(LEVEL_TESTS[currentLevel] || []);
-    setCurrentIndex(0);
-    setUserAnswers({});
-    setIsSubmitted(false);
+    setSession(loadLevelTest(currentLevel, LEVEL_TESTS[currentLevel] || []));
     setNotice(null);
   }, [currentLevel]);
+  useEffect(() => {
+    if (session.level !== currentLevel) return;
+    try { saveLevelTest(session); setSaved(true); } catch { setSaved(false); }
+  }, [session, currentLevel]);
 
-  const currentQ = questions[currentIndex];
+  const { questions, answers, index, finished } = session;
+  const question = questions[index];
+  const answered = Object.keys(answers).length;
+  const correct = questions.filter((q, i) => answers[i] === q.correctIndex).length;
+  const percentage = questions.length ? Math.round(correct / questions.length * 100) : 0;
+  const missed = questions.filter((q, i) => answers[i] !== q.correctIndex);
+  const selected = answers[index];
+  const nextLevel = ({ A1: 'A2', A2: 'B1', B1: 'B2', B2: null } as const)[currentLevel];
 
-  const handleSelectOption = (optIndex: number) => {
-    if (userAnswers[currentIndex] !== undefined) return;
-    setUserAnswers((prev) => ({ ...prev, [currentIndex]: optIndex }));
-
-    if (!currentQ) return;
-
-    const isCorrect = optIndex === currentQ.correctIndex;
-
-    // Track progress in storage
-    exerciseProgressStorage.recordAttempt({
-      id: currentQ.id || `test-${currentLevel}-q${currentIndex}`,
-      activityType: 'test',
-      level: currentLevel,
-      skillOrConcept: `Einstufungstest (${currentLevel})`,
-      questionSnippet: currentQ.question,
-      isCorrect,
-    });
-
-    if (!isCorrect) {
-      mistakeStorage.recordMistake({
-        activityType: 'test',
-        category: 'grammar',
-        concept: `Einstufungstest: ${currentQ.question.slice(0, 50)}...`,
-        userMistake: currentQ.options[optIndex],
-        correction: currentQ.options[currentQ.correctIndex],
-        explanationEnglish: currentQ.explanationEnglish,
-        level: currentLevel,
-        sourceContext: currentQ.question,
-      });
-    }
+  const selectAnswer = (option: number) => {
+    if (!question || selected !== undefined || finished) return;
+    const isCorrect = option === question.correctIndex;
+    setSession(previous => ({ ...previous, answers: { ...previous.answers, [index]: option } }));
+    exerciseProgressStorage.recordAttempt({ id: question.id, activityType: 'test', level: currentLevel, skillOrConcept: `${currentLevel} practice test`, questionSnippet: question.question, isCorrect });
+    if (!isCorrect) mistakeStorage.recordMistake({ activityType: 'test', category: 'grammar', concept: question.question, userMistake: question.options[option], correction: question.options[question.correctIndex], explanationEnglish: question.explanationEnglish, level: currentLevel, sourceContext: question.question });
   };
-
-  const handleNext = () => {
-    if (currentIndex + 1 < questions.length) {
-      setCurrentIndex((prev) => prev + 1);
+  const finishOrNext = () => {
+    if (answered === questions.length) {
+      setSession(previous => ({ ...previous, finished: true, completedAt: new Date().toISOString() }));
     } else {
-      setIsSubmitted(true);
+      const next = questions.findIndex((_, i) => i > index && answers[i] === undefined);
+      setSession(previous => ({ ...previous, index: next >= 0 ? next : questions.findIndex((_, i) => answers[i] === undefined) }));
     }
   };
-
-  const handleReset = () => {
-    setCurrentIndex(0);
-    setUserAnswers({});
-    setIsSubmitted(false);
+  const retry = (incorrectOnly = false) => {
+    setSession(createLevelTestSession(currentLevel, incorrectOnly ? missed : questions));
+    setNotice(incorrectOnly ? 'Let’s revisit the questions you missed. Read each sentence carefully and try again.' : null);
   };
-
-  // Generate a BRAND NEW set of diagnostic test questions
-  const handleGenerateFreshTest = async () => {
-    setIsGeneratingTest(true);
-    setNotice(null);
-
+  const generate = async () => {
+    if (isGenerating) return;
+    setIsGenerating(true); setNotice(null);
     try {
-      const mastered = exerciseProgressStorage.getMasteredSnippets('test', currentLevel);
-      const existing = questions.map((q) => q.question);
-      const excludeQuestions = Array.from(new Set([...mastered, ...existing]));
-
-      const res = await fetch('/api/adaptive/generate-test-questions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          level: currentLevel,
-          count: 3,
-          excludeQuestions,
-          difficultySublevel,
-        }),
-      });
-
-      if (!res.ok) {
-        throw new Error('Failed to generate test questions');
-      }
-
-      const newQuestions: LevelTestQuestion[] = await res.json();
-      setQuestions(newQuestions);
-      setCurrentIndex(0);
-      setUserAnswers({});
-      setIsSubmitted(false);
-      setNotice(`✨ Generated ${newQuestions.length} brand new diagnostic questions!`);
-    } catch (e) {
-      console.error('Error generating fresh test questions:', e);
-      setNotice('Could not generate new test questions. Please try again.');
-    } finally {
-      setIsGeneratingTest(false);
-      setTimeout(() => setNotice(null), 5000);
-    }
+      const response = await fetchLearning('/api/adaptive/generate-test-questions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ level: currentLevel, count: 8, excludeQuestions: questions.map(q => q.question), difficultySublevel: exerciseProgressStorage.getDifficultySublevel(`test-${currentLevel}`, currentLevel) }) });
+      const data: unknown = await response.json();
+      if (!isValidTestQuestions(data)) throw new Error('The new questions were incomplete. Your current test is still available. Please try again.');
+      setSession(createLevelTestSession(currentLevel, data));
+      setNotice('Your next practice test is ready.');
+    } catch (error) {
+      const bank = buildDailyPractice({ level: currentLevel, topics: DAILY_TOPICS[currentLevel].slice(0, 4), count: 16, extra: true, seed: `level-test-${Date.now()}`, previous: questions.map(question => question.question) });
+      const fresh = bank.questions.filter(question => question.section === 'grammar' && question.format === 'choice' && question.options.includes(question.answer)).slice(0, 8).map((question, i) => ({ id: `level-bank-${currentLevel}-${Date.now()}-${i}`, level: currentLevel, question: question.prompt, options: question.options, correctIndex: question.options.indexOf(question.answer), explanationEnglish: question.explanation }));
+      if (fresh.length) {
+        setSession(createLevelTestSession(currentLevel, fresh));
+        setNotice('The AI tutor is unavailable, so this test uses the built-in practice bank. Scoring and saved progress work as usual.');
+      } else setNotice(error instanceof Error ? error.message : 'New questions are unavailable. You can retry your current set.');
+    } finally { setIsGenerating(false); }
   };
 
-  const correctCount = questions.filter(
-    (q, idx) => userAnswers[idx] === q.correctIndex
-  ).length;
-
-  const scorePercentage = questions.length > 0 ? Math.round((correctCount / questions.length) * 100) : 0;
-  const isPassed = scorePercentage >= 70;
-
-  const nextLevelMap: Record<CEFRLevel, CEFRLevel | null> = {
-    A1: 'A2',
-    A2: 'B1',
-    B1: 'B2',
-    B2: null,
-  };
-  const nextLevel = nextLevelMap[currentLevel];
-
-  return (
-    <div id="level-test-view" className="flex-1 overflow-y-auto p-4 sm:p-6 max-w-4xl mx-auto w-full space-y-6">
-      {/* Header Banner */}
-      <div className="bg-white dark:bg-stone-900 p-4 sm:p-5 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-lg sm:text-xl font-bold text-stone-900 dark:text-stone-100">
-              {levelInfo.name} Einstufungstest ({currentLevel})
-            </h2>
-            <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200 border border-amber-300">
-              CEFR {currentLevel}
-            </span>
-            <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border border-stone-300 dark:border-stone-700 flex items-center gap-1">
-              <TrendingUp className="w-3 h-3 text-amber-700 dark:text-amber-400" />
-              <span>Nuance Sub-level {difficultySublevel}/5</span>
-            </span>
-          </div>
-          <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400 mt-1">
-            Formal CEFR competency test. Questions test grammar mastery, syntax, and sentence mechanics. When completed, generate fresh questions without recycling old ones.
-          </p>
+  return <div id="level-test-view" className="min-w-0 min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 max-w-4xl mx-auto w-full space-y-6">
+    <header className="lw-module-intro lw-panel p-5 sm:p-6">
+      <p className="lw-eyebrow">A little practice, a little progress</p>
+      <div className="flex flex-wrap items-center justify-between gap-3 mt-2"><h1 className="lw-section-title">{currentLevel} practice tests</h1><span className="lw-chip">Level {currentLevel}</span></div>
+      <p className="mt-3 text-sm text-stone-600 max-w-2xl">Check your grammar and vocabulary, one question at a time. Tap an answer, learn from the explanation, then review your results. This is a practice check, not a CEFR certification.</p>
+      {onNavigateActivity && <button className="mt-4 text-sm font-semibold text-amber-800 inline-flex items-center gap-2 min-h-11" onClick={() => onNavigateActivity('daily-adaptive')}><BookOpen size={16}/>Looking for a full daily test? Open Daily Adaptive Practice <ArrowRight size={16}/></button>}
+    </header>
+    {notice && <p className="lw-alert" role="status">{notice}</p>}
+    {!saved && <p className="lw-alert" role="alert">This browser could not save your test. Keep this page open until you have finished reviewing it.</p>}
+    {!questions.length ? <div className="lw-empty"><h2>Your next test starts here</h2><p>Create a practice set for {currentLevel}.</p><button className="lw-button" disabled={isGenerating} onClick={generate}>Create practice test</button></div> : finished ? <>
+      <section className="lw-panel p-5 sm:p-8 text-center space-y-4" aria-labelledby="test-result-title">
+        <div className="mx-auto w-16 h-16 rounded-2xl bg-emerald-100 text-emerald-800 grid place-items-center"><Award size={30}/></div>
+        <p className="lw-eyebrow">Practice complete</p>
+        <h2 id="test-result-title" className="lw-section-title">{percentage >= 70 ? 'One little step closer to fluency.' : 'A useful step in your learning.'}</h2>
+        <p className="text-4xl font-semibold text-amber-800">{percentage}%</p>
+        <p className="text-sm text-stone-600">{correct} of {questions.length} answers correct. {saved ? 'Your result is saved on this device.' : 'Your result has not been saved.'}</p>
+        <p className="text-sm text-stone-600">{missed.length ? 'Your missed questions are ready to review below and have been added to mistake revision.' : 'All answers were correct in this round. More practice across different sessions helps build lasting confidence.'}</p>
+        <div className="flex flex-wrap justify-center gap-3">
+          {!!missed.length && <button className="lw-button" onClick={() => retry(true)}><RotateCcw size={16}/>Retry missed questions ({missed.length})</button>}
+          <button id="generate-fresh-test-btn" className={missed.length ? 'lw-button-secondary' : 'lw-button'} onClick={generate} disabled={isGenerating}>{isGenerating ? <Loader2 className="animate-spin" size={16}/> : <Sparkles size={16}/>} {isGenerating ? 'Preparing questions…' : 'New practice test'}</button>
+          <button className="lw-button-secondary" onClick={() => retry()}>Retry whole set</button>
         </div>
-
-        {!isSubmitted && (
-          <div className="text-xs text-stone-500 self-start sm:self-auto font-medium">
-            Question {currentIndex + 1} of {questions.length}
-          </div>
-        )}
-      </div>
-
-      {notice && (
-        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-xs sm:text-sm text-emerald-900 dark:text-emerald-200 flex items-center gap-2 shadow-2xs animate-in fade-in">
-          <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>{notice}</span>
-        </div>
-      )}
-
-      {!isSubmitted && currentQ ? (
-        <div className="bg-white dark:bg-stone-900 p-6 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs space-y-5">
-          {/* Progress Bar */}
-          <div className="w-full bg-stone-100 dark:bg-stone-800 h-2 rounded-full overflow-hidden">
-            <div
-              className="bg-amber-700 h-full transition-all duration-300"
-              style={{
-                width: `${((currentIndex + (userAnswers[currentIndex] !== undefined ? 1 : 0)) / questions.length) * 100}%`,
-              }}
-            />
-          </div>
-
-          <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-400">
-              Diagnostic Question {currentIndex + 1}
-            </span>
-            <h3 className="text-base sm:text-lg font-bold text-stone-900 dark:text-stone-100 mt-1">
-              {currentQ.question}
-            </h3>
-          </div>
-
-          {/* Options */}
-          <div className="space-y-2">
-            {currentQ.options.map((opt, optIdx) => {
-              const isSelected = userAnswers[currentIndex] === optIdx;
-              const isAnswered = userAnswers[currentIndex] !== undefined;
-              const isCorrectOpt = optIdx === currentQ.correctIndex;
-
-              let style =
-                'bg-stone-50 dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-750 text-stone-800 dark:text-stone-200 border-stone-200 dark:border-stone-700';
-
-              if (isAnswered) {
-                if (isCorrectOpt) {
-                  style =
-                    'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-500 text-emerald-900 dark:text-emerald-200 font-bold';
-                } else if (isSelected) {
-                  style =
-                    'bg-rose-50 dark:bg-rose-950/60 border-rose-500 text-rose-900 dark:text-rose-200';
-                }
-              }
-
-              return (
-                <button
-                  key={optIdx}
-                  onClick={() => handleSelectOption(optIdx)}
-                  disabled={isAnswered}
-                  className={`w-full p-3.5 rounded-xl border text-left text-xs sm:text-sm font-medium transition-all flex items-center justify-between ${style}`}
-                >
-                  <span>{opt}</span>
-                  {isAnswered && isCorrectOpt && (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  )}
-                  {isAnswered && isSelected && !isCorrectOpt && (
-                    <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Explanation in English if answered */}
-          {userAnswers[currentIndex] !== undefined && (
-            <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-950 dark:text-amber-200 space-y-1 animate-in fade-in">
-              <span className="font-bold flex items-center gap-1.5 text-amber-900 dark:text-amber-300">
-                <HelpCircle className="w-3.5 h-3.5" /> Explanation (English):
-              </span>
-              <p className="leading-relaxed">{currentQ.explanationEnglish}</p>
-            </div>
-          )}
-
-          {/* Next Button */}
-          {userAnswers[currentIndex] !== undefined && (
-            <div className="pt-2 flex justify-end">
-              <button
-                onClick={handleNext}
-                className="px-5 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition-all active:scale-95"
-              >
-                <span>{currentIndex + 1 === questions.length ? 'Submit & View Score' : 'Next Question'}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-        </div>
-      ) : (
-        /* Results View */
-        <div className="bg-white dark:bg-stone-900 p-6 sm:p-8 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs text-center space-y-5 max-w-xl mx-auto animate-in fade-in">
-          <div
-            className={`w-16 h-16 rounded-2xl mx-auto flex items-center justify-center font-bold text-2xl shadow-xs ${
-              isPassed
-                ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300'
-                : 'bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-300'
-            }`}
-          >
-            {isPassed ? <Award className="w-8 h-8" /> : '✓'}
-          </div>
-
-          <div>
-            <h3 className="text-xl font-bold text-stone-900 dark:text-stone-100">
-              {isPassed ? `Congratulations! You Passed CEFR ${currentLevel}` : `CEFR ${currentLevel} Review Needed`}
-            </h3>
-            <p className="text-sm text-stone-500 dark:text-stone-400 mt-1">
-              You scored <span className="font-bold text-amber-800 dark:text-amber-400">{scorePercentage}%</span> ({correctCount}/{questions.length} correct).
-            </p>
-          </div>
-
-          <div className="p-4 rounded-xl bg-stone-50 dark:bg-stone-800/60 border border-stone-200 dark:border-stone-700 text-xs text-stone-700 dark:text-stone-300 text-left space-y-2">
-            <span className="font-bold text-stone-900 dark:text-stone-100 block">
-              Level Assessment Summary (English):
-            </span>
-            {isPassed ? (
-              <p>
-                Your performance demonstrates solid competence in {currentLevel} grammar structures and vocabulary. You can advance to the next CEFR level, or generate fresh test questions to challenge yourself with new material!
-              </p>
-            ) : (
-              <p>
-                Targeted mistakes have been saved to your Weak Points revision hub. We recommend reviewing the {currentLevel} Grammar and Vocabulary sections, practicing conversation with Lukas, and trying new diagnostic questions.
-              </p>
-            )}
-          </div>
-
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2 flex-wrap">
-            {/* Action 1: Generate Fresh Test Questions */}
-            <button
-              id="generate-fresh-test-btn"
-              disabled={isGeneratingTest}
-              onClick={handleGenerateFreshTest}
-              className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition-all active:scale-95 disabled:opacity-50"
-            >
-              {isGeneratingTest ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Generating New Questions...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Generate Fresh Test (No Repeats)</span>
-                </>
-              )}
-            </button>
-
-            <button
-              onClick={handleReset}
-              className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-800 text-xs font-semibold text-stone-700 dark:text-stone-200 flex items-center justify-center gap-1.5"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Retry This Set</span>
-            </button>
-
-            {isPassed && nextLevel && onAdvanceLevel && (
-              <button
-                onClick={() => onAdvanceLevel(nextLevel)}
-                className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs"
-              >
-                <span>Advance to CEFR {nextLevel}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
+        {percentage >= 70 && nextLevel && onAdvanceLevel && <button className="text-sm font-semibold text-amber-800 min-h-11" onClick={() => onAdvanceLevel(nextLevel)}>Explore {nextLevel} when you feel ready →</button>}
+      </section>
+      <section className="space-y-3" aria-labelledby="review-answers-title"><h2 id="review-answers-title" className="text-xl font-semibold">Review your answers</h2>{questions.map((q, i) => {
+        const right = answers[i] === q.correctIndex;
+        return <details key={`${q.id}-${i}`} className="lw-panel p-4" open={!right}>
+          <summary className="cursor-pointer flex gap-3 items-start font-semibold text-sm min-h-11">{right ? <CheckCircle2 className="text-emerald-700 shrink-0" size={20}/> : <XCircle className="text-rose-700 shrink-0" size={20}/>}<span>{i + 1}. {q.question}<span className="block text-xs mt-1 font-normal">{right ? 'Correct' : 'To revise'}</span></span></summary>
+          <div className="mt-3 space-y-2 text-sm text-stone-600">{!right && <p>Your answer: <span lang="de">{q.options[answers[i]]}</span></p>}<p className="font-semibold text-emerald-800">Correct answer: <span lang="de">{q.options[q.correctIndex]}</span></p><p>{q.explanationEnglish}</p></div>
+        </details>;
+      })}</section>
+    </> : question && <section className="lw-panel p-4 sm:p-6 space-y-5" aria-labelledby="test-question-heading">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span className="font-semibold">Question {index + 1} of {questions.length}</span><span className="text-stone-500">{answered} answered{saved ? ' · Saved' : ''}</span></div>
+      <div role="progressbar" aria-label="Test progress" aria-valuemin={0} aria-valuemax={questions.length} aria-valuenow={answered} className="h-2 rounded-full bg-stone-100 overflow-hidden"><div className="h-full rounded-full bg-amber-600 transition-all" style={{ width: `${answered / questions.length * 100}%` }}/></div>
+      <nav aria-label="Test questions" className="flex flex-wrap gap-2">{questions.map((q, i) => <button key={`${q.id}-${i}`} aria-label={`Question ${i + 1}${answers[i] !== undefined ? ', answered' : ''}`} aria-current={i === index ? 'step' : undefined} className={`min-w-11 min-h-11 rounded-xl border text-sm font-semibold ${i === index ? 'bg-amber-700 text-white border-amber-700' : answers[i] !== undefined ? 'bg-emerald-50 border-emerald-200' : 'bg-white border-stone-200'}`} onClick={() => setSession(previous => ({ ...previous, index: i }))}>{i + 1}</button>)}</nav>
+      <h2 id="test-question-heading" className="text-xl leading-relaxed font-semibold" lang="de">{question.question}</h2>
+      <p className="text-sm text-stone-500">Tap the best answer. Your first answer counts toward this test.</p>
+      <div className="space-y-2">{question.options.map((option, i) => {
+        const isSelected = selected === i;
+        const right = i === question.correctIndex;
+        const answeredThis = selected !== undefined;
+        return <button key={i} className={`w-full min-h-12 text-left p-3 sm:p-4 border rounded-xl flex gap-3 items-center justify-between text-sm ${answeredThis && right ? 'bg-emerald-50 border-emerald-500 text-emerald-900' : isSelected ? 'bg-rose-50 border-rose-400 text-rose-900' : 'bg-white border-stone-200 hover:bg-stone-50'}`} disabled={answeredThis} onClick={() => selectAnswer(i)}><span lang="de">{option}</span>{answeredThis && right ? <CheckCircle2 className="shrink-0" size={18}/> : isSelected ? <XCircle className="shrink-0" size={18}/> : null}</button>;
+      })}</div>
+      {selected !== undefined && <div role="status" className="rounded-xl bg-amber-50 p-4 text-sm space-y-2"><strong>{selected === question.correctIndex ? 'Correct — nicely done.' : 'Let’s look at why.'}</strong><p>{question.explanationEnglish}</p></div>}
+      <div className="flex flex-wrap justify-between gap-3 pt-2"><button className="lw-button-secondary" disabled={index === 0} onClick={() => setSession(previous => ({ ...previous, index: Math.max(0, previous.index - 1) }))}><ArrowLeft size={16}/>Previous</button><button className="lw-button" disabled={selected === undefined} onClick={finishOrNext}>{answered === questions.length ? 'Finish & see results' : 'Next question'}<ArrowRight size={16}/></button></div>
+    </section>}
+  </div>;
 };

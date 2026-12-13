@@ -1,3 +1,4 @@
+import { fetchLearning } from './moduleRequest.ts';
 import {
   TrackedMistake,
   TargetedRevisionExercise,
@@ -9,7 +10,7 @@ export async function fetchTargetedRevisionExercise(
   mistake: TrackedMistake
 ): Promise<TargetedRevisionExercise> {
   try {
-    const res = await fetch('/api/revision/generate-exercise', {
+    const res = await fetchLearning('/api/revision/generate-exercise', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mistake }),
@@ -19,7 +20,9 @@ export async function fetchTargetedRevisionExercise(
       throw new Error(`Failed to generate revision exercise: ${res.statusText}`);
     }
 
-    return await res.json();
+    const exercise: TargetedRevisionExercise = await res.json();
+    if (!exercise?.question || !Array.isArray(exercise.options) || !exercise.options.includes(exercise.correctAnswer) || !exercise.explanationEnglish) throw new Error('Incomplete revision exercise');
+    return exercise;
   } catch (err) {
     console.warn('Network error requesting targeted revision exercise, using targeted weakness generator:', err);
     return createLocalFallbackExercise(mistake);
@@ -53,7 +56,7 @@ export async function fetchTargetedWeaknessExercise(
   };
 
   try {
-    const res = await fetch('/api/revision/generate-exercise', {
+    const res = await fetchLearning('/api/revision/generate-exercise', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mistake: representativeMistake }),
@@ -62,7 +65,9 @@ export async function fetchTargetedWeaknessExercise(
     if (!res.ok) {
       throw new Error(`Server returned ${res.status}`);
     }
-    return await res.json();
+    const exercise: TargetedRevisionExercise = await res.json();
+    if (!exercise?.question || !Array.isArray(exercise.options) || !exercise.options.includes(exercise.correctAnswer) || !exercise.explanationEnglish) throw new Error('Incomplete revision exercise');
+    return exercise;
   } catch (err) {
     console.warn('Falling back to local drill generator for weakness:', weakness.key, err);
     return weaknessAnalysisService.generateTargetedExerciseForWeakness(
@@ -77,7 +82,7 @@ export async function fetchBatchTargetedRevision(
   mistakes: TrackedMistake[]
 ): Promise<TargetedRevisionExercise[]> {
   try {
-    const res = await fetch('/api/revision/generate-batch', {
+    const res = await fetchLearning('/api/revision/generate-batch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mistakes }),
@@ -87,7 +92,9 @@ export async function fetchBatchTargetedRevision(
       throw new Error(`Failed to generate batch revision: ${res.statusText}`);
     }
 
-    return await res.json();
+    const exercises: TargetedRevisionExercise[] = await res.json();
+    if (!Array.isArray(exercises) || exercises.length !== mistakes.length || exercises.some(exercise => !exercise?.question || !Array.isArray(exercise.options) || !exercise.options.includes(exercise.correctAnswer))) throw new Error('Incomplete revision set');
+    return exercises;
   } catch (err) {
     console.warn('Network error requesting batch revision exercises, generating locally:', err);
     return mistakes.map(createLocalFallbackExercise);

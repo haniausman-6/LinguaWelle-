@@ -1,3 +1,4 @@
+import { fetchLearning } from '../services/moduleRequest.ts';
 import React, { useState, useEffect } from 'react';
 import {
   PenTool,
@@ -43,6 +44,22 @@ interface WritingViewProps {
   currentLevel: CEFRLevel;
 }
 
+type SavedWritingFeedback = { feedback: WritingEvaluationFeedback; submittedText: string; completedAt: string };
+type WritingNotebook = { selectedPromptId?: string; drafts: Record<string, string>; prompts: WritingPrompt[]; assessments: Record<string, SavedWritingFeedback> };
+const notebookKey = (level: CEFRLevel) => `linguawelle_writing_notebook_v1_${level}`;
+function readNotebook(level: CEFRLevel): WritingNotebook {
+  try {
+    const value = JSON.parse(localStorage.getItem(notebookKey(level)) || '{}');
+    return {
+      selectedPromptId: typeof value.selectedPromptId === 'string' ? value.selectedPromptId : undefined,
+      drafts: value.drafts && typeof value.drafts === 'object' && !Array.isArray(value.drafts)
+        ? Object.fromEntries(Object.entries(value.drafts).filter(([, text]) => typeof text === 'string')) as Record<string, string> : {},
+      assessments: value.assessments && typeof value.assessments === 'object' && !Array.isArray(value.assessments) ? value.assessments : {},
+      prompts: Array.isArray(value.prompts) ? value.prompts.filter((p: WritingPrompt) => p && typeof p.id === 'string' && p.level === level && typeof p.title === 'string' && typeof p.situationGerman === 'string').slice(0, 30) : [],
+    };
+  } catch { return { drafts: {}, prompts: [], assessments: {} }; }
+}
+
 export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
   // Combine comprehensive prompts with any curriculum prompts
   const getInitialPrompts = (level: CEFRLevel): WritingPrompt[] => {
@@ -60,16 +77,20 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
         });
       }
     });
+    readNotebook(level).prompts.forEach(p => { if (!map.has(p.id)) map.set(p.id, p); });
     return Array.from(map.values());
   };
 
   const [prompts, setPrompts] = useState<WritingPrompt[]>(() => getInitialPrompts(currentLevel));
   const [selectedCategory, setSelectedCategory] = useState<WritingTaskCategory | 'all'>('all');
-  const [selectedPromptId, setSelectedPromptId] = useState<string>(prompts[0]?.id || '');
-  const [userText, setUserText] = useState<string>('');
+  const [selectedPromptId, setSelectedPromptId] = useState<string>(readNotebook(currentLevel).selectedPromptId || prompts[0]?.id || '');
+  const [userText, setUserText] = useState<string>(() => readNotebook(currentLevel).drafts[selectedPromptId] || '');
+  const [notebookLevel, setNotebookLevel] = useState(currentLevel);
+  const [draftSaved, setDraftSaved] = useState(true);
+  const [evaluationError, setEvaluationError] = useState<string | null>(null);
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [isGeneratingPrompt, setIsGeneratingPrompt] = useState(false);
-  const [evaluation, setEvaluation] = useState<WritingEvaluationFeedback | null>(null);
+  const [evaluation, setEvaluation] = useState<WritingEvaluationFeedback | null>(() => { const saved = readNotebook(currentLevel); const entry = saved.assessments[selectedPromptId]; return entry && entry.submittedText === userText ? entry.feedback : null; });
   const [copiedImproved, setCopiedImproved] = useState(false);
   const [copiedPhraseIndex, setCopiedPhraseIndex] = useState<number | null>(null);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
@@ -89,11 +110,31 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
     const levelPrompts = getInitialPrompts(currentLevel);
     setPrompts(levelPrompts);
     setSelectedCategory('all');
-    setSelectedPromptId(levelPrompts[0]?.id || '');
-    setUserText('');
-    setEvaluation(null);
+    const saved = readNotebook(currentLevel);
+    const promptId = levelPrompts.some(p => p.id === saved.selectedPromptId) ? saved.selectedPromptId! : levelPrompts[0]?.id || '';
+    setSelectedPromptId(promptId);
+    setUserText(saved.drafts[promptId] || '');
+    setNotebookLevel(currentLevel);
+    setEvaluationError(null);
+    const assessment = saved.assessments[promptId];
+    setEvaluation(assessment && assessment.submittedText === saved.drafts[promptId] ? assessment.feedback : null);
     setGenerationNotice(null);
   }, [currentLevel]);
+
+  useEffect(() => {
+    if (notebookLevel !== currentLevel || !selectedPromptId) return;
+    try {
+      const saved = readNotebook(currentLevel);
+      localStorage.setItem(notebookKey(currentLevel), JSON.stringify({
+        selectedPromptId, drafts: { ...saved.drafts, [selectedPromptId]: userText },
+        prompts: prompts.filter(prompt => !COMPREHENSIVE_WRITING_PROMPTS[currentLevel].some(existing => existing.id === prompt.id) && !LEVEL_WRITING_PROMPTS[currentLevel].some(existing => existing.id === prompt.id)).slice(0, 30),
+        assessments: saved.assessments,
+      }));
+      setDraftSaved(true);
+    } catch { setDraftSaved(false); }
+  }, [userText, selectedPromptId, currentLevel, notebookLevel, prompts]);
+
+  useEffect(() => () => { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); }, []);
 
   // Filter prompts by selected category
   const filteredPrompts = selectedCategory === 'all'
@@ -107,9 +148,19 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
   // Auto-populate starter when prompt changes if empty or minimal
   const handleSelectPrompt = (prompt: WritingPrompt) => {
     setSelectedPromptId(prompt.id);
-    setEvaluation(null);
-    if (!userText || userText.trim().length < 10) {
-      setUserText(prompt.starterGerman);
+    const saved = readNotebook(currentLevel);
+    const draft = saved.drafts[prompt.id] || '';
+    const assessment = saved.assessments[prompt.id];
+    setEvaluation(assessment && assessment.submittedText === draft ? assessment.feedback : null);
+    setEvaluationError(null);
+    setUserText(draft);
+  };
+
+  const handleSelectCategory = (category: WritingTaskCategory | 'all') => {
+    setSelectedCategory(category);
+    if (category !== 'all' && activePrompt?.category !== category) {
+      const next = prompts.find(prompt => prompt.category === category);
+      if (next) handleSelectPrompt(next);
     }
   };
 
@@ -158,9 +209,11 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
   const handleEvaluate = async () => {
     if (!userText.trim() || isEvaluating || !activePrompt) return;
     setIsEvaluating(true);
+    setEvaluationError(null);
+    setEvaluation(null);
 
     try {
-      const res = await fetch('/api/evaluate-writing', {
+      const res = await fetchLearning('/api/evaluate-writing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -179,7 +232,19 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
       }
 
       const data: WritingEvaluationFeedback = await res.json();
+      if (!data || typeof data.feedbackEnglish !== 'string' || typeof data.correctedVersion !== 'string' || !Array.isArray(data.importantMistakes)) {
+        throw new Error('The tutor could not return complete feedback. Your draft is safe; please try again.');
+      }
       setEvaluation(data);
+      const completedAt = new Date().toISOString();
+      try {
+        const saved = readNotebook(currentLevel);
+        localStorage.setItem(notebookKey(currentLevel), JSON.stringify({ ...saved, assessments: { ...saved.assessments, [activePrompt.id]: { feedback: data, submittedText: userText, completedAt } } }));
+        let reviews: unknown[] = [];
+        try { const stored = JSON.parse(localStorage.getItem('linguawelle_writing_reviews_v1') || '[]'); if (Array.isArray(stored)) reviews = stored; } catch { /* Preserve current review even if older history cannot be read. */ }
+        localStorage.setItem('linguawelle_writing_reviews_v1', JSON.stringify([{ id: `writing-${Date.now()}`, level: currentLevel, promptId: activePrompt.id, title: activePrompt.title, completedAt, wordCount: userText.trim().split(/\s+/).length, score: data.score || null }, ...reviews].slice(0, 200)));
+        window.dispatchEvent(new Event('linguawelle-progress'));
+      } catch { setDraftSaved(false); }
 
       const mistakeCount = data.importantMistakes?.length || 0;
       const isSuccessful = mistakeCount <= 2;
@@ -215,105 +280,8 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
       }
     } catch (err) {
       console.error('Failed to evaluate text:', err);
-      // Fallback
-      setEvaluation({
-        originalText: userText,
-        correctedVersion: userText.trim() ? userText : activePrompt.sampleHighQualityAnswer,
-        levelAssessed: currentLevel,
-        feedbackEnglish:
-          'Good effort completing this task! Your writing communicates the primary message clearly. Keep practicing verb positioning in subordinate clauses and remember to capitalize all German nouns.',
-        score: {
-          totalScore: 82,
-          maxScore: 100,
-          gradeLabel: 'Gut bestanden',
-          scoreDisplay: '82/100 (Gut bestanden)',
-          rubricBreakdown: [
-            {
-              criterion: 'Aufgabenerfüllung / Leitpunkte (Content & Task Fulfillment)',
-              score: 21,
-              maxScore: 25,
-              feedbackEnglish: 'All main points of the situation were adequately addressed.',
-            },
-            {
-              criterion: 'Kohärenz & Textaufbau (Structure & Coherence)',
-              score: 20,
-              maxScore: 25,
-              feedbackEnglish: 'Clear paragraph formatting with suitable salutation and closing formulas.',
-            },
-            {
-              criterion: 'Wortschatz & Register (Vocabulary & Appropriateness)',
-              score: 21,
-              maxScore: 25,
-              feedbackEnglish: 'Good selection of task-specific vocabulary and polite phrases.',
-            },
-            {
-              criterion: 'Grammatische Richtigkeit (Grammar Accuracy)',
-              score: 20,
-              maxScore: 25,
-              feedbackEnglish: 'Minor errors in noun capitalization and verb-second word order.',
-            },
-          ],
-        },
-        importantMistakes: [
-          {
-            original: 'Gross-/Kleinschreibung',
-            corrected: 'Nomen immer großschreiben',
-            explanationEnglish: 'In German, all nouns must begin with a capital letter (e.g., der Brief, die E-Mail, das Treffen).',
-            category: 'spelling',
-            weaknessConcept: 'Noun Capitalization',
-          },
-          {
-            original: 'Wortstellung mit weil',
-            corrected: '... weil ich morgen keine Zeit habe.',
-            explanationEnglish: 'In subordinate clauses introduced by "weil" or "dass", the conjugated verb must move to the very end of the clause.',
-            category: 'word-order',
-            weaknessConcept: 'Verb Position in Subordinate Clauses (weil/dass)',
-          },
-        ],
-        usefulVocabularyAndPhrases: [
-          {
-            german: 'Ich wende mich an Sie bezüglich...',
-            english: 'I am contacting you regarding...',
-            contextOrTip: 'Standard formal opening phrase for letters and official emails.',
-          },
-          {
-            german: 'Vielen Dank für Ihre Unterstützung im Voraus.',
-            english: 'Thank you in advance for your support.',
-            contextOrTip: 'Polite pre-closing sentence when making a request.',
-          },
-        ],
-        mainWeaknesses: [
-          {
-            title: 'Verb Position in Subordinate Clauses (weil / dass / wenn)',
-            problemArea: 'verb-position',
-            descriptionEnglish: 'Placing the conjugated verb in the second position rather than at the end of the subordinate clause.',
-            severity: 'moderate',
-            recommendationEnglish: 'Remember the verb-kick principle: subordinate conjunctions push the conjugated verb to the final spot.',
-          },
-        ],
-        followUpExercise: {
-          id: `followup-${Date.now()}`,
-          title: 'Gezielte Folgeübung: Begründete Terminänderung (Targeted Follow-up)',
-          category: 'appointment',
-          level: currentLevel,
-          situationGerman: 'Sie müssen einen festen Termin um einen Tag verschieben. Schreiben Sie eine kurze Nachricht und begründen Sie dies mit "weil".',
-          instructionsEnglish: 'Write a message asking to reschedule the appointment, explicitly providing a reason with a "weil" clause to reinforce verb-end word order.',
-          starterGerman: 'Guten Tag,\nleider muss ich unseren Termin verschieben, weil ich...',
-          targetedWeakness: 'Verb Position in Subordinate Clauses ("weil")',
-          targetedWeaknessExplanation: 'This new scenario gives you focused practice formulating explanations with "weil" and positioning the conjugated verb at the very end.',
-          recommendedKeyPhrases: [
-            { german: 'weil ich einen wichtigen Arzttermin habe', english: 'because I have an important doctor appointment' },
-            { german: 'Passt es Ihnen stattdessen am Donnerstag?', english: 'Does Thursday suit you instead?' },
-          ],
-          sampleHighQualityAnswer: 'Guten Tag, leider muss ich unseren Termin verschieben, weil ich kurzfristig beruflich verreisen muss. Passt es Ihnen stattdessen am Donnerstag um 14 Uhr? Viele Grüße.',
-          targetWordCount: '30–45 Wörter',
-          bulletPointsGerman: ['Terminabsage mitteilen', 'Begründung mit "weil" geben', 'Neuen Terminvorschlag machen'],
-        },
-        tipsEnglish: [
-          'Scan your draft specifically to verify every noun is capitalized before submitting.',
-          'Underline all subordinate conjunctions (weil, wenn, dass) and verify the conjugated verb is at the end.',
-        ],
-      });
+      setEvaluation(null);
+      setEvaluationError(err instanceof Error ? err.message : 'Feedback is unavailable right now. Your draft has been kept. Please try again later.');
     } finally {
       setIsEvaluating(false);
     }
@@ -328,7 +296,7 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
 
     try {
       const existingTitles = prompts.map((p) => p.title);
-      const res = await fetch('/api/adaptive/generate-writing-prompt', {
+      const res = await fetchLearning('/api/adaptive/generate-writing-prompt', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -344,6 +312,7 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
       }
 
       const newPrompt: WritingPrompt = await res.json();
+      if (!newPrompt?.id || !newPrompt.title || !newPrompt.situationGerman || typeof newPrompt.starterGerman !== 'string') throw new Error('That task was incomplete. Please choose one of the existing tasks or try again.');
       setPrompts((prev) => [newPrompt, ...prev]);
       setSelectedPromptId(newPrompt.id);
       setUserText(newPrompt.starterGerman);
@@ -351,7 +320,7 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
       setGenerationNotice(`✨ Brand new writing task generated: "${newPrompt.title}"!`);
     } catch (e) {
       console.error('Error generating writing prompt:', e);
-      setGenerationNotice('Could not generate a new task right now. Please try again.');
+      setGenerationNotice(e instanceof Error ? e.message : 'Could not create a new task. Your existing tasks are still available.');
     } finally {
       setIsGeneratingPrompt(false);
       setTimeout(() => setGenerationNotice(null), 5000);
@@ -389,10 +358,12 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
     }
   };
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedImproved(true);
-    setTimeout(() => setCopiedImproved(false), 2000);
+  const copyToClipboard = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedImproved(true);
+      setTimeout(() => setCopiedImproved(false), 2000);
+    } catch { setGenerationNotice('Copy is unavailable in this browser. Select the text to copy it manually.'); }
   };
 
   const insertPhraseIntoDraft = (germanText: string, index: number) => {
@@ -405,25 +376,25 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
   const isMastered = exerciseProgressStorage.getStatus(`writing-${activePrompt?.id}`) === 'mastered';
 
   return (
-    <div id="writing-tutor-view" className="flex-1 overflow-y-auto p-4 sm:p-6 max-w-5xl mx-auto w-full space-y-6">
+    <div id="writing-tutor-view" className="min-w-0 min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 max-w-5xl mx-auto w-full space-y-6">
       {/* Header Banner */}
-      <div className="bg-white dark:bg-stone-900 p-4 sm:p-5 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="lw-module-intro bg-white dark:bg-stone-900 p-4 sm:p-5 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-lg sm:text-xl font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
               <PenTool className="w-5 h-5 text-amber-700 dark:text-amber-400" />
-              <span>{levelInfo.name} AI Writing Tutor ({currentLevel})</span>
+              <span>Your writing notebook</span>
             </h2>
             <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-800">
               {currentLevel}
             </span>
             <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border border-stone-300 dark:border-stone-700 flex items-center gap-1">
               <TrendingUp className="w-3 h-3 text-amber-700 dark:text-amber-400" />
-              <span>Nuance Sub-level {currentSublevel}/5</span>
+              <span>Practice difficulty {currentSublevel}/5</span>
             </span>
           </div>
           <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-400 mt-1 max-w-2xl">
-            Practice 10 real-world writing formats (formal emails, requests, complaints, appointments, Goethe exam tasks &amp; more). Get rigorous CEFR scoring, English error explanations, diagnosed weakness tracking, and brand new targeted exercises!
+            Choose a task, write your response in German, then ask for feedback. Practise everyday messages, emails and exam-style writing, with explanations in English.
           </p>
         </div>
 
@@ -458,16 +429,23 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
       <div className="space-y-2">
         <div className="flex items-center justify-between">
           <span className="text-xs font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-            Practice Categories:
+            1. Choose a writing category
           </span>
           <span className="text-[11px] text-stone-400">
-            10 Real-world Formats for {currentLevel}
+            Tasks for {currentLevel}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+        <label className="sm:hidden block text-sm font-semibold">
+          <span className="sr-only">Writing category</span>
+          <select aria-label="Writing category" value={selectedCategory} onChange={event => handleSelectCategory(event.target.value as WritingTaskCategory | 'all')} className="lw-input w-full mt-2">
+            <option value="all">All writing categories</option>
+            {WRITING_CATEGORIES.map(category => <option key={category.id} value={category.id}>{category.nameEnglish}</option>)}
+          </select>
+        </label>
+        <div className="hidden sm:flex flex-wrap items-center gap-2 pb-1">
           <button
-            onClick={() => setSelectedCategory('all')}
+            onClick={() => handleSelectCategory('all')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 border shrink-0 ${
               selectedCategory === 'all'
                 ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 border-stone-900 dark:border-stone-100 shadow-2xs'
@@ -487,7 +465,7 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
             return (
               <button
                 key={cat.id}
-                onClick={() => setSelectedCategory(cat.id)}
+                onClick={() => handleSelectCategory(cat.id)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 border shrink-0 ${
                   isSelected
                     ? 'bg-amber-700 text-white border-amber-700 shadow-2xs'
@@ -511,7 +489,12 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
       </div>
 
       {/* Task Selector Cards / Carousel */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+      <label className="sm:hidden block text-sm font-semibold">2. Choose your task
+        <select aria-label="Writing task" value={activePrompt?.id || ''} onChange={event => { const prompt = prompts.find(p => p.id === event.target.value); if (prompt) handleSelectPrompt(prompt); }} className="lw-input w-full mt-2">
+          {filteredPrompts.map(prompt => <option key={prompt.id} value={prompt.id}>{prompt.title}</option>)}
+        </select>
+      </label>
+      <div className="hidden sm:grid grid-cols-2 gap-2 pb-1">
         {filteredPrompts.map((prompt) => {
           const isSelected = prompt.id === activePrompt?.id;
           const status = exerciseProgressStorage.getStatus(`writing-${prompt.id}`);
@@ -527,7 +510,7 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
               }`}
             >
               {getCategoryIcon(prompt.category, 'w-3.5 h-3.5 shrink-0')}
-              <span className="truncate max-w-[200px]">{prompt.title}</span>
+              <span className="min-w-0 flex-1 break-words">{prompt.title}</span>
               {prompt.hasScoringSystem && (
                 <span className={`text-[9px] px-1 py-0.2 rounded font-bold uppercase ${
                   isSelected ? 'bg-amber-800 text-amber-100' : 'bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
@@ -545,9 +528,9 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
       {activePrompt && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left: Task Prompt, Writing Editor & Results */}
-          <div className="lg:col-span-7 space-y-5">
+          <div className="lg:col-span-7 min-w-0 space-y-5">
             {/* Task Prompt Specification Card */}
-            <div id="writing-editor-panel" className="bg-white dark:bg-stone-900 p-5 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs space-y-4">
+            <div id="writing-editor-panel" className="lw-notebook bg-white dark:bg-stone-900 p-5 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs space-y-4">
               <div className="border-b border-stone-100 dark:border-stone-800 pb-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2">
@@ -585,7 +568,7 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
               {/* German Communicative Situation */}
               <div className="space-y-1.5">
                 <span className="text-xs font-bold text-stone-500 uppercase tracking-wider block">
-                  Situationsbeschreibung (German Context):
+                  Your situation
                 </span>
                 <p className="text-xs sm:text-sm text-stone-700 dark:text-stone-200 p-3.5 rounded-xl bg-stone-50 dark:bg-stone-800/60 border border-stone-100 dark:border-stone-800 leading-relaxed font-sans">
                   {activePrompt.situationGerman}
@@ -625,15 +608,17 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
                     Your German Draft:
                   </label>
                   <button
-                    onClick={() => setUserText(activePrompt.starterGerman)}
+                    onClick={() => setUserText(prev => prev.trim() ? `${activePrompt.starterGerman}\n${prev}` : activePrompt.starterGerman)}
                     className="text-xs text-amber-700 dark:text-amber-400 hover:underline font-semibold"
                   >
                     Insert Starter Template
                   </button>
                 </div>
                 <textarea
+                  aria-label="Your German writing response"
+                  lang="de"
                   value={userText}
-                  onChange={(e) => setUserText(e.target.value)}
+                  onChange={(e) => { setUserText(e.target.value); setEvaluation(null); setEvaluationError(null); }}
                   placeholder={activePrompt.starterGerman}
                   rows={9}
                   className="w-full p-3.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-600 resize-y font-sans leading-relaxed"
@@ -643,7 +628,7 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
               {/* Action Buttons */}
               <div className="flex items-center justify-between gap-3 pt-1">
                 <button
-                  onClick={() => setUserText('')}
+                  onClick={() => { if (!userText || window.confirm('Clear this draft? Your other writing drafts will stay saved.')) { setUserText(''); setEvaluation(null); } }}
                   disabled={!userText}
                   className="text-xs text-stone-400 hover:text-stone-600 dark:hover:text-stone-300 flex items-center gap-1 disabled:opacity-30"
                 >
@@ -659,18 +644,22 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
                   {isEvaluating ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Evaluating with AI Writing Tutor...</span>
+                      <span>Reading your draft…</span>
                     </>
                   ) : (
                     <>
                       <Send className="w-3.5 h-3.5" />
-                      <span>Submit &amp; Evaluate Draft</span>
+                      <span>Check my writing</span>
                     </>
                   )}
                 </button>
               </div>
             </div>
 
+            <p className={`text-xs ${draftSaved ? 'text-stone-500' : 'text-rose-700'}`} role="status">
+              {draftSaved ? 'Your draft is saved on this device as you write.' : 'This browser could not save your draft. Copy your text before leaving this page.'}
+            </p>
+            {evaluationError && <div className="lw-alert" role="alert"><strong>Feedback isn’t ready yet.</strong><p>{evaluationError}</p></div>}
             {/* AI Writing Evaluation Results */}
             {evaluation && (
               <div className="bg-white dark:bg-stone-900 p-5 rounded-2xl border border-amber-300 dark:border-amber-800 shadow-xs space-y-6 animate-in fade-in duration-200">
@@ -966,7 +955,7 @@ export const WritingView: React.FC<WritingViewProps> = ({ currentLevel }) => {
           </div>
 
           {/* Right: Key Phrases & Model Benchmark Answer */}
-          <div className="lg:col-span-5 space-y-4">
+          <div className="lg:col-span-5 min-w-0 space-y-4">
             {/* Key Phrases Cheat Sheet */}
             <div className="bg-white dark:bg-stone-900 p-5 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs space-y-3">
               <span className="text-xs font-bold uppercase tracking-wider text-stone-400 flex items-center gap-1.5">

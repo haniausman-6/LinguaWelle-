@@ -1,3 +1,4 @@
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog.ts';
 import React, { useState } from 'react';
 import { Volume2, X, Sparkles, BookOpen } from 'lucide-react';
 import { speechService } from '../services/speechService.ts';
@@ -122,6 +123,8 @@ export const PronunciationGuideModal: React.FC<PronunciationGuideModalProps> = (
   const [activeTab, setActiveTab] = useState<string>(PHONETIC_SOUNDS[0].id);
   const [playingWord, setPlayingWord] = useState<string | null>(null);
 
+  useAccessibleDialog(isOpen, onClose, 'pronunciation-modal-card', true);
+
   if (!isOpen) return null;
 
   const currentSound =
@@ -144,6 +147,9 @@ export const PronunciationGuideModal: React.FC<PronunciationGuideModalProps> = (
     >
       <div
         id="pronunciation-modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label="German pronunciation guide"
         className="relative w-full max-w-2xl bg-white dark:bg-stone-900 rounded-t-3xl sm:rounded-2xl shadow-2xl border-t sm:border border-stone-200 dark:border-stone-800 overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[85vh] animate-in fade-in slide-in-from-bottom-4 duration-200"
         onClick={(e) => e.stopPropagation()}
       >

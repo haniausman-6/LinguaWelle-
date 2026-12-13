@@ -40,7 +40,7 @@ export function createApp() {
 
   // API health check
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ status: 'ok' });
+    res.json({ status: 'ok', version: 'study-journal-v3', aiFeedback: Boolean(process.env.GEMINI_API_KEY) });
   });
 
   app.post('/api/daily-adaptive/:action', async (req, res) => {

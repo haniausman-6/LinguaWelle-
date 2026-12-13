@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog.ts';
+import { fetchLearning } from '../services/moduleRequest.ts';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Sparkles,
@@ -42,6 +44,10 @@ export const AddVocabularyModal: React.FC<AddVocabularyModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [aiSuccessMessage, setAiSuccessMessage] = useState<string | null>(null);
 
+  useEffect(() => { if (isOpen) setTargetLevel(currentLevel); }, [isOpen, currentLevel]);
+
+  useAccessibleDialog(isOpen, onClose, 'add-vocabulary-modal', !isAiCompleting);
+
   if (!isOpen) return null;
 
   const handleGermanInputChange = (val: string) => {
@@ -64,7 +70,7 @@ export const AddVocabularyModal: React.FC<AddVocabularyModalProps> = ({
     setIsAiCompleting(true);
 
     try {
-      const res = await fetch('/api/vocabulary/complete', {
+      const res = await fetchLearning('/api/vocabulary/complete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -1,3 +1,5 @@
+import { germanWordLabel, withoutArticle } from '../services/vocabularyDisplay.ts';
+import { fetchLearning } from '../services/moduleRequest.ts';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Volume2,
@@ -74,7 +76,13 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({ currentLevel }) 
 
   useEffect(() => {
     reloadCards();
+    setIsPracticing(false);
+    setActiveSessionReview(null);
+    setActiveTab('deck');
+    setFlippedCardIds(new Set());
   }, [currentLevel]);
+
+  useEffect(() => () => speechService.cancelSpeech(), []);
 
   const levelInfo = CEFR_LEVELS[currentLevel];
 
@@ -172,7 +180,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({ currentLevel }) 
     setIsGeneratingAiCards(true);
     setAiGenerateFeedback(null);
     try {
-      const res = await fetch('/api/vocabulary/generate', {
+      const res = await fetchLearning('/api/vocabulary/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ level: currentLevel, count: 6 }),
@@ -183,6 +191,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({ currentLevel }) 
       }
 
       const newCards: FlashcardItem[] = await res.json();
+      if (!Array.isArray(newCards) || newCards.some(card => !card.id || typeof card.german !== 'string' || typeof card.english !== 'string' || typeof card.exampleSentence !== 'string')) throw new Error('The new cards were incomplete. Your collection has not changed. Please try again.');
       if (newCards.length > 0) {
         flashcardStorage.addBatchCards(newCards);
         reloadCards();
@@ -204,7 +213,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({ currentLevel }) 
     setIsGeneratingAiCards(true);
     setAiGenerateFeedback(null);
     try {
-      const res = await fetch('/api/vocabulary/generate', {
+      const res = await fetchLearning('/api/vocabulary/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ level: currentLevel, count: 6 }),
@@ -215,6 +224,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({ currentLevel }) 
       }
 
       const newCards: FlashcardItem[] = await res.json();
+      if (!Array.isArray(newCards) || newCards.some(card => !card.id || typeof card.german !== 'string' || typeof card.english !== 'string' || typeof card.exampleSentence !== 'string')) throw new Error('The new cards were incomplete. Your collection has not changed. Please try again.');
       if (newCards.length > 0) {
         flashcardStorage.addBatchCards(newCards);
         reloadCards();
@@ -237,26 +247,29 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({ currentLevel }) 
 
   const handleDeleteCard = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    const removed = cards.find(card => card.id === id);
+    if (!removed) return;
     flashcardStorage.deleteCard(id);
     reloadCards();
+    setUserNotification({ message: `${germanWordLabel(removed)} was removed from your collection.`, actionText: 'Undo', onAction: () => { flashcardStorage.addBatchCards([removed]); reloadCards(); setUserNotification(null); } });
   };
 
   return (
-    <div id="vocabulary-view" className="flex-1 overflow-y-auto p-3 sm:p-6 max-w-6xl mx-auto w-full space-y-6">
+    <div id="vocabulary-view" className="min-w-0 min-h-0 flex-1 overflow-y-auto p-3 sm:p-6 max-w-6xl mx-auto w-full space-y-6">
       {/* Top Banner & Level Info */}
-      <div className="bg-white dark:bg-stone-900 p-4 sm:p-6 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs space-y-4">
+      <div className="lw-module-intro bg-white dark:bg-stone-900 p-4 sm:p-6 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-stone-900 dark:text-stone-100">
-                Interactive Vocabulary Flashcards
+                Vocabulary
               </h2>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-800">
                 CEFR {currentLevel} • {levelInfo.name}
               </span>
             </div>
             <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400 mt-1 max-w-2xl">
-              Spaced-repetition flashcard system with 7 practice modes, article recall, verb conjugations, and smart repetition tracking.
+              Build your German word collection. Tap a card to see its meaning, start a short review, or add words from your own notes.
             </p>
           </div>
 
@@ -383,6 +396,9 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({ currentLevel }) 
           </div>
 
           <div
+            role={stats.struggling > 0 ? 'button' : undefined}
+            tabIndex={stats.struggling > 0 ? 0 : undefined}
+            onKeyDown={event => { if (stats.struggling > 0 && ['Enter', ' '].includes(event.key)) { event.preventDefault(); startPractice('struggling'); } }}
             onClick={() => stats.struggling > 0 && startPractice('struggling')}
             className={`p-3 rounded-xl border transition-all ${
               stats.struggling > 0
@@ -405,8 +421,8 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({ currentLevel }) 
       </div>
 
       {/* Main Tab Navigation */}
-      <div className="flex items-center justify-between gap-3 border-b border-stone-200 dark:border-stone-800 pb-2">
-        <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 dark:border-stone-800 pb-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             id="tab-deck-btn"
             onClick={() => {
@@ -414,13 +430,13 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({ currentLevel }) 
               setActiveTab('deck');
             }}
             className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 ${
-              activeTab === 'deck' && !isPracticing && !activeSessionReview
+              activeTab === 'deck'
                 ? 'bg-amber-700 text-white shadow-2xs'
                 : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
             }`}
           >
             <Layers className="w-4 h-4" />
-            <span>Card Deck Library ({currentLevelCards.length})</span>
+            <span>My words ({currentLevelCards.length})</span>
           </button>
 
           <button
@@ -433,13 +449,13 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({ currentLevel }) 
               }
             }}
             className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 ${
-              activeTab === 'practice' || isPracticing || activeSessionReview
+              activeTab === 'practice'
                 ? 'bg-amber-700 text-white shadow-2xs'
                 : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
             }`}
           >
             <Play className="w-4 h-4" />
-            <span>{isPracticing ? 'Active Practice' : activeSessionReview ? 'Latest Session Review' : 'Practice Flashcards'}</span>
+            <span>{isPracticing ? 'Current review' : 'Review words'}</span>
           </button>
 
           {reviewHistory.length > 0 && (
@@ -457,7 +473,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({ currentLevel }) 
               }`}
             >
               <History className="w-4 h-4" />
-              <span>Review History ({reviewHistory.length})</span>
+              <span>Past reviews ({reviewHistory.length})</span>
             </button>
           )}
         </div>
@@ -515,6 +531,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({ currentLevel }) 
             <div className="relative w-full sm:w-72">
               <Search className="w-4 h-4 text-stone-400 absolute left-3 top-3" />
               <input
+                aria-label="Search vocabulary"
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -598,34 +615,14 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({ currentLevel }) 
           {/* Cards Grid */}
           {filteredCards.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {/* Quick Create Card Tile (at front of list when not searching) */}
-              {!searchQuery.trim() && (
-                <div
-                  id="quick-create-card-tile"
-                  onClick={() => setIsAddModalOpen(true)}
-                  className="p-4 rounded-2xl border-2 border-dashed border-amber-300 dark:border-amber-800/80 bg-amber-50/20 dark:bg-amber-950/20 hover:bg-amber-50/60 dark:hover:bg-amber-950/40 hover:border-amber-500 transition-all flex flex-col items-center justify-center text-center cursor-pointer min-h-[220px] group select-none shadow-2xs"
-                >
-                  <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 flex items-center justify-center mb-2.5 group-hover:scale-110 transition-transform">
-                    <Plus className="w-5 h-5 stroke-[2.5]" />
-                  </div>
-                  <h4 className="text-sm font-bold text-stone-900 dark:text-stone-100">
-                    Create Your Own Flashcard
-                  </h4>
-                  <p className="text-xs text-stone-500 dark:text-stone-400 mt-1 max-w-[200px]">
-                    Add words with AI auto-fill or enter custom sentences and grammar notes
-                  </p>
-                  <div className="mt-3 flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-400">
-                    <span>Add word now</span>
-                    <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                  </div>
-                </div>
-              )}
-
               {filteredCards.map((card) => {
                 const isFlipped = flippedCardIds.has(card.id);
                 return (
                   <div
                     key={card.id}
+                    tabIndex={0}
+                    aria-label={`${germanWordLabel(card)}. Press Enter or Space to ${isFlipped ? 'show the word' : 'reveal the meaning'}.`}
+                    onKeyDown={event => { if (event.target === event.currentTarget && ['Enter', ' '].includes(event.key)) { event.preventDefault(); toggleFlip(card.id); } }}
                     onClick={() => toggleFlip(card.id)}
                     className={`p-4 rounded-2xl border transition-all shadow-xs flex flex-col justify-between cursor-pointer select-none relative group min-h-[220px] ${
                       isFlipped
@@ -668,6 +665,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({ currentLevel }) 
                           <button
                             onClick={() => toggleFlip(card.id)}
                             title="Flip card"
+                            aria-label={`Flip ${card.german}`}
                             className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
                           >
                             <RotateCw className="w-3.5 h-3.5" />
@@ -676,6 +674,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({ currentLevel }) 
                             <button
                               onClick={(e) => handleDeleteCard(card.id, e)}
                               title="Delete personal flashcard"
+                              aria-label={`Delete ${card.german}`}
                               className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -693,11 +692,11 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({ currentLevel }) 
                                 {card.article}{' '}
                               </span>
                             ) : null}
-                            {card.german}
+                            {card.article ? withoutArticle(card.german) : card.german}
                           </h3>
 
                           <div className="text-xs font-semibold text-amber-900 dark:text-amber-300">
-                            = {card.english}
+                            Tap to reveal the meaning
                           </div>
 
                           {card.plural && (

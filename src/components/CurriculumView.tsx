@@ -137,17 +137,17 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
   };
 
   return (
-    <div id="curriculum-roadmap-view" className="space-y-6">
+    <div id="curriculum-roadmap-view" className="min-w-0 space-y-6">
       {/* Level Selection Bar */}
-      <div id="curriculum-level-bar" className="bg-white border border-stone-200 rounded-xl p-4 shadow-sm">
+      <div id="curriculum-level-bar" className="lw-module-intro bg-white border border-stone-200 rounded-xl p-4 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
               <Compass className="w-5 h-5 text-indigo-600" />
-              <h1 className="text-lg font-bold text-stone-900">German Curriculum Roadmap (Lehrplan)</h1>
+              <h1 className="text-lg font-bold text-stone-900">Your learning path</h1>
             </div>
             <p className="text-xs text-stone-500 mt-0.5">
-              Structured A1–B2 CEFR curriculum ordered from foundational topics to advanced mastery.
+              Choose your level, then open a topic below. Start with the recommended next lesson or revisit something you want to practise.
             </p>
           </div>
 
@@ -160,6 +160,7 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
                   key={lvl}
                   id={`curriculum-level-btn-${lvl}`}
                   onClick={() => onSelectLevel(lvl)}
+                  aria-pressed={isSelected}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
                     isSelected
                       ? 'bg-white text-stone-900 shadow-sm border border-stone-200'
@@ -295,7 +296,7 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
       {/* Curriculum Filter Pills */}
       <div id="curriculum-filters" className="flex items-center justify-between gap-3 flex-wrap">
         {/* Section Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full">
+        <div className="flex flex-wrap items-center gap-2 pb-1 max-w-full">
           <button
             id="curriculum-sec-all"
             onClick={() => setActiveSectionFilter('all')}
@@ -316,6 +317,7 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
                 key={sec.id}
                 id={`curriculum-sec-${sec.id}`}
                 onClick={() => setActiveSectionFilter(sec.id)}
+                aria-pressed={isSelected}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
                   isSelected
                     ? 'bg-stone-900 text-white shadow-sm'
@@ -323,7 +325,7 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
                 }`}
               >
                 {getSectionIcon(sec.id)}
-                <span>{sec.deLabel}</span>
+                <span>{sec.label}</span>
                 <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${isSelected ? 'bg-stone-700 text-stone-200' : 'bg-stone-100 text-stone-500'}`}>
                   {count}
                 </span>
@@ -391,7 +393,7 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
                       {/* Section label */}
                       <span className="flex items-center gap-1 px-2.5 py-0.5 rounded text-xs font-semibold bg-stone-100 text-stone-700">
                         {getSectionIcon(topic.section)}
-                        <span>{sectionMeta?.deLabel}</span>
+                        <span>{sectionMeta?.label}</span>
                       </span>
 
                       {/* Status badge */}

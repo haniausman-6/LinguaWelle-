@@ -105,10 +105,12 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
   const [justMasteredWeakness, setJustMasteredWeakness] = useState<boolean>(false);
   const [sessionResults, setSessionResults] = useState<{ label: string; isCorrect: boolean }[]>([]);
   const [isSessionFinished, setIsSessionFinished] = useState(false);
+  const [visitedWeaknessKeys, setVisitedWeaknessKeys] = useState<string[]>([]);
+  const [exerciseError, setExerciseError] = useState<string | null>(null);
 
   // Sync data from MistakeStorageService
   const loadData = () => {
-    const allMistakes = mistakeStorage.getAllMistakes();
+    const allMistakes = mistakeStorage.getLearnerMistakes();
     const allWeaknesses = mistakeStorage.getAllWeaknesses();
     setMistakes(allMistakes);
     setWeaknesses(allWeaknesses);
@@ -119,6 +121,12 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
     const unsubscribe = mistakeStorage.subscribe(loadData);
     return unsubscribe;
   }, []);
+
+  useEffect(() => {
+    setLevelFilter(currentLevel);
+    setIsPracticing(false);
+    setCurrentExercise(null);
+  }, [currentLevel]);
 
   // Filtered Weaknesses
   const filteredWeaknesses = weaknesses.filter((w) => {
@@ -142,17 +150,20 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
   const mistakeStats = mistakeStorage.getStats(levelFilter === 'all' ? undefined : levelFilter);
 
   // Practice Handler: Launch a specific underlying weakness drill
-  const handlePracticeWeakness = async (weakness: UnderlyingLearningWeakness) => {
+  const handlePracticeWeakness = async (weakness: UnderlyingLearningWeakness, newSession = true) => {
     setPracticeMode('weakness');
     setActiveWeaknessTarget(weakness);
     setPracticeQueue([]);
     setQueueIndex(0);
-    setSessionResults([]);
+    if (newSession) setSessionResults([]);
+    setVisitedWeaknessKeys(previous => newSession ? [weakness.key] : [...new Set([...previous, weakness.key])]);
     setIsSessionFinished(false);
     setJustMasteredWeakness(false);
     setIsPracticing(true);
 
     setIsLoadingExercise(true);
+    setCurrentExercise(null);
+    setExerciseError(null);
     setSelectedOption(null);
     setIsAnswerChecked(false);
     setIsOptionCorrect(null);
@@ -162,6 +173,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
       setCurrentExercise(exercise);
     } catch (e) {
       console.error('Error generating weakness exercise:', e);
+      setExerciseError('We could not prepare this exercise. Try again or return to your saved mistakes.');
     } finally {
       setIsLoadingExercise(false);
     }
@@ -194,6 +206,8 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
 
   const loadExerciseForMistake = async (mistake: TrackedMistake) => {
     setIsLoadingExercise(true);
+    setCurrentExercise(null);
+    setExerciseError(null);
     setSelectedOption(null);
     setIsAnswerChecked(false);
     setIsOptionCorrect(null);
@@ -204,6 +218,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
       setCurrentExercise(exercise);
     } catch (e) {
       console.error('Error loading targeted revision exercise:', e);
+      setExerciseError('We could not prepare this exercise. Your saved mistake is still available. Please try again.');
     } finally {
       setIsLoadingExercise(false);
     }
@@ -254,7 +269,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
 
   const handleRegenerateCurrentDrill = async () => {
     if (practiceMode === 'weakness' && activeWeaknessTarget) {
-      await handlePracticeWeakness(activeWeaknessTarget);
+      await handlePracticeWeakness(activeWeaknessTarget, false);
     } else if (practiceQueue[queueIndex]) {
       await loadExerciseForMistake(practiceQueue[queueIndex]);
     }
@@ -267,10 +282,11 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
         (w) =>
           (levelFilter === 'all' || w.level === levelFilter) &&
           w.key !== activeWeaknessTarget.key &&
+          !visitedWeaknessKeys.includes(w.key) &&
           w.status !== 'mastered'
       );
       if (remaining.length > 0) {
-        await handlePracticeWeakness(remaining[0]);
+        await handlePracticeWeakness(remaining[0], false);
       } else {
         setIsSessionFinished(true);
       }
@@ -295,19 +311,21 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
 
   const handleDeleteMistake = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (!window.confirm('Remove this mistake from your revision history?')) return;
     mistakeStorage.deleteMistake(id);
     loadData();
   };
 
   const handleClearMastered = () => {
+    if (!window.confirm('Remove mastered mistakes from the revision history? Your exercise scores will stay saved.')) return;
     mistakeStorage.clearMastered(levelFilter === 'all' ? undefined : levelFilter);
     loadData();
   };
 
   return (
-    <div id="targeted-revision-view" className="flex-1 overflow-y-auto p-4 sm:p-6 max-w-5xl mx-auto w-full space-y-6">
+    <div id="targeted-revision-view" className="min-w-0 min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 max-w-5xl mx-auto w-full space-y-6">
       {/* Header Banner */}
-      <div className="bg-white dark:bg-stone-900 p-4 sm:p-5 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="lw-module-intro bg-white dark:bg-stone-900 p-4 sm:p-5 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
             <div className="p-2.5 rounded-xl bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200">
@@ -315,23 +333,23 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
             </div>
             <div>
               <h2 className="text-lg sm:text-xl font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
-                <span>Gezielte Schwächenanalyse (Underlying Weakness Revision)</span>
+                <span>Mistake revision</span>
               </h2>
               <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400 mt-0.5 max-w-2xl">
-                Identifies the underlying learning weakness behind mistakes (e.g., <em>Dative after prepositions like "mit"</em>) rather than only logging raw answers. Explains patterns in English, generates targeted new drills, and reduces practice upon consistent mastery.
+                Turn mistakes into useful practice. See the rule behind an error, read a clear explanation, and try another exercise. Recurring patterns help you choose what to review next.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-start md:self-auto shrink-0">
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
           {!isPracticing && weaknessStats.recurring > 0 && (
             <button
               onClick={handleStartRecurringWeaknessQueue}
               className="px-4 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 active:scale-95 text-white text-xs sm:text-sm font-bold flex items-center gap-2 shadow-xs transition-all"
             >
               <Zap className="w-4 h-4" />
-              <span>Practice {weaknessStats.recurring} Recurring Weakness{weaknessStats.recurring > 1 ? 'es' : ''}</span>
+              <span>Practise recurring patterns ({weaknessStats.recurring})</span>
             </button>
           )}
 
@@ -347,6 +365,14 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
         </div>
       </div>
 
+      {exerciseError && <div className="lw-alert" role="alert"><p>{exerciseError}</p><button className="lw-button-secondary mt-3" onClick={handleRegenerateCurrentDrill}>Try again</button><button className="lw-button-secondary mt-3 ml-2" onClick={handleExitPractice}>Back to revision</button></div>}
+      {!isPracticing && <details className="lw-panel p-4">
+        <summary className="cursor-pointer min-h-11 font-semibold text-sm">Sample corrections · see how revision works</summary>
+        <p className="text-sm text-stone-500 mt-2 mb-4">These are learning examples, not your mistakes. Reading them does not change your scores.</p>
+        <div className="space-y-3">{mistakeStorage.getExampleMistakes().filter(example => example.level === currentLevel).map(example => <article key={example.id} className="rounded-xl bg-stone-50 p-4 text-sm space-y-2">
+          <h3 className="font-semibold">{example.concept}</h3><p className="text-stone-600">Example: <span lang="de">{example.userMistake}</span></p><p className="text-emerald-800 font-semibold" lang="de">{example.correction}</p><p className="text-stone-600">{example.explanationEnglish}</p>
+        </article>)}</div>
+      </details>}
       {/* Interactive Practice Mode */}
       {isPracticing ? (
         <div className="bg-white dark:bg-stone-900 p-5 sm:p-6 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-sm space-y-6 animate-in fade-in">
@@ -468,7 +494,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
                     Generating a brand new targeted exercise for this underlying weakness...
                   </p>
                   <p className="text-xs text-stone-500">
-                    Testing the same rule in a fresh, authentic sentence — never repeating the exact question you got wrong.
+                    Preparing another way to practise this rule.
                   </p>
                 </div>
               ) : currentExercise ? (
@@ -637,7 +663,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
 
             <div className="bg-white dark:bg-stone-900 p-4 rounded-2xl border border-amber-200 dark:border-amber-900/50 shadow-2xs">
               <span className="text-[11px] font-bold text-amber-600 uppercase tracking-wider block">
-                Raw Logged Mistakes
+                Saved mistakes
               </span>
               <span className="text-2xl font-bold text-amber-700 dark:text-amber-400 mt-1 block">
                 {mistakeStats.total}
@@ -657,7 +683,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
           </div>
 
           {/* View Mode Tabs */}
-          <div className="flex items-center justify-between border-b border-stone-200 dark:border-stone-800 pb-3">
+          <div className="flex flex-wrap gap-3 items-center justify-between border-b border-stone-200 dark:border-stone-800 pb-3">
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setActiveTab('weaknesses')}
@@ -668,7 +694,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
                 }`}
               >
                 <Brain className="w-4 h-4" />
-                <span>Underlying Learning Weaknesses ({weaknesses.length})</span>
+                <span>Learning patterns ({weaknesses.length})</span>
               </button>
 
               <button
@@ -680,7 +706,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
                 }`}
               >
                 <Target className="w-4 h-4" />
-                <span>Logged Mistakes History ({mistakes.length})</span>
+                <span>Saved mistakes ({mistakes.length})</span>
               </button>
             </div>
 
@@ -709,7 +735,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
               {/* Problem Area & Status Filters */}
               <div className="bg-white dark:bg-stone-900 p-4 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 overflow-x-auto text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="font-bold text-stone-400 mr-1 flex items-center gap-1">
                       <Filter className="w-3.5 h-3.5" /> Status:
                     </span>
@@ -737,7 +763,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
                 </div>
 
                 {/* Problem Areas chips */}
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
+                <div className="flex flex-wrap items-center gap-2 pb-1 text-xs">
                   <span className="text-stone-400 font-bold shrink-0">Problem Area:</span>
                   <button
                     onClick={() => setProblemAreaFilter('all')}
@@ -773,11 +799,12 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
                   </div>
                   <div className="max-w-md mx-auto">
                     <h3 className="text-base sm:text-lg font-bold text-stone-900 dark:text-stone-100">
-                      No matching learning weaknesses found.
+                      Your learning journey starts here.
                     </h3>
                     <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400 mt-1 leading-relaxed">
-                      As you complete tasks in Schreiben, Sprechen, Grammatik, and Übungen, the AI analyzes your errors to find grammatical and syntactic patterns.
+                      Complete a lesson or practice test to build your personal revision list. Mistakes will appear here with explanations and a next step.
                     </p>
+                    {onNavigateActivity && <button className="lw-button mt-4" onClick={() => onNavigateActivity('exercises')}>Start a practice exercise <ArrowRight size={16}/></button>}
                   </div>
                 </div>
               ) : (
@@ -917,7 +944,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
               {/* Mistake Filters */}
               <div className="bg-white dark:bg-stone-900 p-4 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 overflow-x-auto text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="font-bold text-stone-400 mr-1 flex items-center gap-1">
                       <Filter className="w-3.5 h-3.5" /> Mastery:
                     </span>
@@ -945,7 +972,7 @@ export const TargetedRevisionView: React.FC<TargetedRevisionViewProps> = ({
                 </div>
 
                 {/* Activity Source Filters */}
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
+                <div className="flex flex-wrap items-center gap-2 pb-1 text-xs">
                   <span className="text-stone-400 font-bold shrink-0">Activity:</span>
                   <button
                     onClick={() => setActivityFilter('all')}

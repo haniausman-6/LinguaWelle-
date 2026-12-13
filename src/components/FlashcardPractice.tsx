@@ -1,4 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import { germanWordLabel, withoutArticle, stableOptions, vocabularySentenceParts } from '../services/vocabularyDisplay.ts';
+import { fetchLearning } from '../services/moduleRequest.ts';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Volume2,
   RotateCw,
@@ -72,11 +74,16 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
     correctedSentence?: string;
   } | null>(null);
   const [isRecording, setIsRecording] = useState(false);
+  const [sentenceError, setSentenceError] = useState<string | null>(null);
+  const recognitionRef = useRef<any>(null);
+
+  useEffect(() => () => { recognitionRef.current?.abort(); window.speechSynthesis?.cancel(); }, []);
 
   const currentCard = cards[currentIndex];
 
   // Pick effective mode for the current card
   const getEffectiveMode = (card: FlashcardItem): FlashcardPracticeType => {
+    if (selectedPracticeMode === 'fill_in_blank' && !vocabularySentenceParts(card.exampleSentence, card.german).some(part => part.blank)) return 'german_to_english';
     if (selectedPracticeMode !== 'smart_mixed') {
       // If user selected article_recall but word is not a noun, fallback to german_to_english
       if (selectedPracticeMode === 'article_recall' && (!card.article || card.wordType !== 'noun')) {
@@ -90,7 +97,7 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
     if (card.wordType === 'noun' && card.article && indexMod === 1) {
       return 'article_recall';
     }
-    if (card.exampleSentence && indexMod === 2) {
+    if (card.exampleSentence && vocabularySentenceParts(card.exampleSentence, card.german).some(part => part.blank) && indexMod === 2) {
       return 'fill_in_blank';
     }
     if (indexMod === 3) {
@@ -123,8 +130,10 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
     setIsOptionCorrect(null);
     setUserSentence('');
     setSentenceFeedback(null);
+    setSentenceError(null);
+    recognitionRef.current?.abort();
     setIsRecording(false);
-  }, [currentIndex]);
+  }, [currentIndex, selectedPracticeMode]);
 
   if (!currentCard || cards.length === 0) {
     return (
@@ -142,33 +151,12 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
     );
   }
 
-  // Generate options for multiple-choice modes
-  const generateMultipleChoiceOptions = (): string[] => {
-    if (effectiveMode === 'article_recall') {
-      return ['der', 'die', 'das'];
-    }
-
-    if (effectiveMode === 'meaning_recognition') {
-      const otherMeanings = cards
-        .filter((c) => c.id !== currentCard.id)
-        .map((c) => c.english);
-      const shuffledOthers = [...otherMeanings].sort(() => 0.5 - Math.random()).slice(0, 3);
-      return [...shuffledOthers, currentCard.english].sort(() => 0.5 - Math.random());
-    }
-
-    if (effectiveMode === 'fill_in_blank') {
-      const correct = currentCard.article ? `${currentCard.article} ${currentCard.german}` : currentCard.german;
-      const otherWords = cards
-        .filter((c) => c.id !== currentCard.id)
-        .map((c) => (c.article ? `${c.article} ${c.german}` : c.german));
-      const shuffledOthers = [...otherWords].sort(() => 0.5 - Math.random()).slice(0, 3);
-      return [...shuffledOthers, correct].sort(() => 0.5 - Math.random());
-    }
-
-    return [];
-  };
-
-  const currentOptions = generateMultipleChoiceOptions();
+  const currentOptions = effectiveMode === 'article_recall' ? ['der', 'die', 'das']
+    : effectiveMode === 'meaning_recognition'
+      ? stableOptions(currentCard.english, cards.filter(c => c.id !== currentCard.id).map(c => c.english), currentCard.id + effectiveMode)
+      : effectiveMode === 'fill_in_blank'
+        ? stableOptions(withoutArticle(currentCard.german), cards.filter(c => c.id !== currentCard.id).map(c => withoutArticle(c.german)), currentCard.id + effectiveMode)
+        : [];
 
   // Complete session & build written review
   const handleCompleteSession = (finalResults: { card: FlashcardItem; isCorrect: boolean }[]) => {
@@ -219,13 +207,13 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
     // Record in storage for smart repetition tracking
     flashcardStorage.recordReviewResult(currentCard.id, isCorrect);
 
-    if (!isCorrect) {
+    if (!isCorrect && !['article_recall', 'meaning_recognition', 'fill_in_blank'].includes(effectiveMode)) {
       mistakeStorage.recordMistake({
         activityType: 'flashcards',
         category: currentCard.wordType === 'noun' && currentCard.article ? 'article' : 'vocabulary',
-        concept: `Vocabulary: ${currentCard.article ? currentCard.article + ' ' : ''}${currentCard.german}`,
+        concept: `Vocabulary: ${germanWordLabel(currentCard)}`,
         userMistake: `Missed recall of "${currentCard.german}"`,
-        correction: `${currentCard.article ? currentCard.article + ' ' : ''}${currentCard.german} = ${currentCard.english}`,
+        correction: `${germanWordLabel(currentCard)} = ${currentCard.english}`,
         explanationEnglish:
           currentCard.usageNote ||
           `The German word "${currentCard.german}" means "${currentCard.english}". Example: ${currentCard.exampleSentence}`,
@@ -256,7 +244,7 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
     } else if (effectiveMode === 'meaning_recognition') {
       isCorrect = option === currentCard.english;
     } else if (effectiveMode === 'fill_in_blank') {
-      const correctWord = currentCard.article ? `${currentCard.article} ${currentCard.german}` : currentCard.german;
+      const correctWord = withoutArticle(currentCard.german);
       isCorrect = option.toLowerCase() === correctWord.toLowerCase();
     }
 
@@ -274,7 +262,7 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
         userMistake: option,
         correction:
           effectiveMode === 'article_recall'
-            ? `${currentCard.article} ${currentCard.german}`
+            ? germanWordLabel(currentCard)
             : currentCard.english,
         explanationEnglish:
           currentCard.usageNote ||
@@ -291,8 +279,9 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
   const handleEvaluateSentence = async () => {
     if (!userSentence.trim()) return;
     setIsEvaluatingSentence(true);
+    setSentenceError(null);
     try {
-      const res = await fetch('/api/vocabulary/evaluate-sentence', {
+      const res = await fetchLearning('/api/vocabulary/evaluate-sentence', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -303,18 +292,17 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
       });
       if (res.ok) {
         const data = await res.json();
+        if (typeof data.isCorrect !== 'boolean' || typeof data.feedback !== 'string') throw new Error('The tutor could not check this sentence. Please try again.');
         setSentenceFeedback(data);
         setIsAnswerChecked(true);
         setIsOptionCorrect(data.isCorrect);
       }
     } catch (e) {
       console.error('Failed to evaluate sentence:', e);
-      setSentenceFeedback({
-        isCorrect: true,
-        feedback: 'Good effort! Keep practicing sentences in real conversation.',
-      });
-      setIsAnswerChecked(true);
-      setIsOptionCorrect(true);
+      setSentenceFeedback(null);
+      setIsAnswerChecked(false);
+      setIsOptionCorrect(null);
+      setSentenceError(e instanceof Error ? e.message : 'Sentence checking is unavailable. Your sentence is still here. Try again or choose a recall mode.');
     } finally {
       setIsEvaluatingSentence(false);
     }
@@ -328,17 +316,19 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
       (window as unknown as { webkitSpeechRecognition?: any }).webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      alert('Speech recognition is not supported in this browser. Please type your sentence.');
+      setSentenceError('Voice input is not available in this browser. You can type your sentence instead.');
       return;
     }
 
     if (isRecording) {
+      recognitionRef.current?.stop();
       setIsRecording(false);
       return;
     }
 
     try {
       const recognition = new SpeechRecognition();
+      recognitionRef.current = recognition;
       recognition.lang = 'de-DE';
       recognition.interimResults = false;
       recognition.maxAlternatives = 1;
@@ -368,23 +358,20 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
 
   // Fill in the blank sentence text
   const renderBlankSentence = () => {
-    const sentence = currentCard.exampleSentence;
-    const target = currentCard.german.replace(/^(der|die|das)\s+/i, '');
-    const regex = new RegExp(`(${target})`, 'gi');
-    const parts = sentence.split(regex);
+    const parts = vocabularySentenceParts(currentCard.exampleSentence, currentCard.german);
 
     return (
       <div className="text-base sm:text-lg text-stone-800 dark:text-stone-200 leading-relaxed font-medium">
         {parts.map((part, i) =>
-          regex.test(part) ? (
+          part.blank ? (
             <span
               key={i}
               className="inline-block px-3 py-0.5 mx-1 border-b-2 border-amber-600 font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 rounded"
             >
-              {isAnswerChecked ? part : '______'}
+              {isAnswerChecked ? part.text : '______'}
             </span>
           ) : (
-            <span key={i}>{part}</span>
+            <span key={i}>{part.text}</span>
           )
         )}
       </div>
@@ -394,7 +381,7 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
   return (
     <div id="flashcard-practice-root" className="max-w-2xl mx-auto space-y-4">
       {/* Header Controls & Progress */}
-      <div className="flex items-center justify-between gap-3 bg-white dark:bg-stone-900 p-3.5 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-stone-900 p-3.5 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xs">
         <div className="flex items-center gap-2">
           <span className="text-xs font-bold uppercase tracking-wider px-2 py-1 rounded-md bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300">
             {currentIndex + 1} / {cards.length}
@@ -415,16 +402,17 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
         </div>
 
         {/* Practice Mode Selector */}
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <select
             id="practice-mode-selector"
+            aria-label="Vocabulary practice mode"
             value={selectedPracticeMode}
             onChange={(e) =>
               setSelectedPracticeMode(e.target.value as FlashcardPracticeType | 'smart_mixed')
             }
             className="h-8 px-2.5 rounded-lg text-xs font-medium bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200"
           >
-            <option value="smart_mixed">✨ Smart Mixed (AI Varied)</option>
+            <option value="smart_mixed">Mixed practice</option>
             <option value="german_to_english">German → English</option>
             <option value="english_to_german">English → German</option>
             <option value="article_recall">Article (der/die/das)</option>
@@ -446,12 +434,12 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
       <div className="w-full bg-stone-200 dark:bg-stone-800 h-1.5 rounded-full overflow-hidden">
         <div
           className="bg-amber-600 h-full transition-all duration-300 ease-out"
-          style={{ width: `${((currentIndex + 1) / cards.length) * 100}%` }}
+          style={{ width: `${(currentIndex / cards.length) * 100}%` }}
         />
       </div>
 
       {/* Mode Tag */}
-      <div className="flex items-center justify-between text-xs px-1 text-stone-500 dark:text-stone-400">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1 text-stone-500 dark:text-stone-400">
         <span className="font-medium">
           Mode: <strong className="text-stone-700 dark:text-stone-300">{PRACTICE_MODE_LABELS[effectiveMode]}</strong>
         </span>
@@ -461,6 +449,13 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
       {/* --- FLASHCARD DISPLAY --- */}
       <div
         id="interactive-flashcard"
+        tabIndex={effectiveMode === 'german_to_english' || effectiveMode === 'english_to_german' ? 0 : -1}
+        aria-label="Vocabulary flashcard. Press Enter or Space to flip."
+        onKeyDown={event => {
+          if (event.target === event.currentTarget && [' ', 'Enter'].includes(event.key) && (effectiveMode === 'german_to_english' || effectiveMode === 'english_to_german')) {
+            event.preventDefault(); setIsFlipped(value => !value);
+          }
+        }}
         onClick={() => {
           // If in standard flip modes, clicking the card flips it
           if (effectiveMode === 'german_to_english' || effectiveMode === 'english_to_german') {
@@ -513,8 +508,7 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
               {effectiveMode === 'german_to_english' && (
                 <div className="space-y-2">
                   <div className="text-3xl sm:text-4xl font-extrabold text-stone-900 dark:text-stone-50 tracking-tight">
-                    {currentCard.article ? `${currentCard.article} ` : ''}
-                    {currentCard.german}
+                    {germanWordLabel(currentCard)}
                   </div>
                   {currentCard.plural && (
                     <div className="text-xs text-stone-500 dark:text-stone-400">
@@ -599,16 +593,14 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
                   </div>
                   {renderBlankSentence()}
                   <div className="text-xs text-stone-500 dark:text-stone-400">
-                    English context: "{currentCard.exampleSentenceEnglish}"
+                    {isAnswerChecked ? currentCard.exampleSentenceEnglish : 'Choose the word that completes the sentence.'}
                   </div>
 
                   {/* 4 options */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 max-w-md mx-auto text-left">
                     {currentOptions.map((opt, i) => {
                       const isChosen = selectedOption === opt;
-                      const correctWord = currentCard.article
-                        ? `${currentCard.article} ${currentCard.german}`
-                        : currentCard.german;
+                      const correctWord = withoutArticle(currentCard.german);
                       const isOptCorrect = opt.toLowerCase() === correctWord.toLowerCase();
 
                       let optClass =
@@ -644,8 +636,7 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
                     Select the correct English meaning:
                   </div>
                   <div className="text-2xl sm:text-3xl font-extrabold text-stone-900 dark:text-stone-50">
-                    {currentCard.article ? `${currentCard.article} ` : ''}
-                    {currentCard.german}
+                    {germanWordLabel(currentCard)}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 max-w-md mx-auto text-left">
@@ -686,8 +677,7 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
                     Write or speak a German sentence using:
                   </div>
                   <div className="text-2xl sm:text-3xl font-extrabold text-stone-900 dark:text-stone-50">
-                    {currentCard.article ? `${currentCard.article} ` : ''}
-                    {currentCard.german}
+                    {germanWordLabel(currentCard)}
                   </div>
                   <div className="text-xs text-stone-500 dark:text-stone-400">
                     Meaning: {currentCard.english}
@@ -697,6 +687,8 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
                   <div className="max-w-md mx-auto space-y-2 pt-1">
                     <div className="relative">
                       <textarea
+                        aria-label="Your German sentence"
+                        lang="de"
                         value={userSentence}
                         onChange={(e) => setUserSentence(e.target.value)}
                         placeholder={`e.g., Ich mag ${currentCard.german}...`}
@@ -736,6 +728,7 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
                       )}
                     </button>
 
+                    {sentenceError && <p role="alert" className="lw-alert text-left">{sentenceError}</p>}
                     {/* Sentence Feedback Display */}
                     {sentenceFeedback && (
                       <div
@@ -894,10 +887,12 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
             onClick={() => handleScoreCard(Boolean(isOptionCorrect))}
             className="w-full min-h-[48px] rounded-2xl bg-amber-700 hover:bg-amber-800 text-white font-bold text-sm shadow-md transition-all flex items-center justify-center gap-2 active:scale-95"
           >
-            <span>Continue to Next Card</span>
+            <span>{currentIndex === cards.length - 1 ? 'Finish vocabulary review' : 'Next card'}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
-        ) : (
+        ) : (effectiveMode === 'german_to_english' || effectiveMode === 'english_to_german') && !isFlipped ? (
+          <button type="button" className="lw-button w-full" onClick={() => setIsFlipped(true)}>Reveal the answer</button>
+        ) : (effectiveMode === 'german_to_english' || effectiveMode === 'english_to_german') ? (
           <>
             <button
               type="button"
@@ -909,7 +904,7 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
               className="flex-1 min-h-[48px] rounded-2xl bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-900 font-semibold text-xs sm:text-sm transition-all flex items-center justify-center gap-2 active:scale-95"
             >
               <XCircle className="w-4 h-4 text-rose-600" />
-              <span>Still Learning (Repeat Soon)</span>
+              <span>Needs another look</span>
             </button>
 
             <button
@@ -922,10 +917,10 @@ export const FlashcardPractice: React.FC<FlashcardPracticeProps> = ({
               className="flex-1 min-h-[48px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs sm:text-sm shadow-sm transition-all flex items-center justify-center gap-2 active:scale-95"
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>I Know This! (Mastered)</span>
+              <span>Recalled correctly</span>
             </button>
           </>
-        )}
+        ) : <p className="w-full text-center text-sm text-stone-500">{effectiveMode === 'produce_sentence' ? 'Write a sentence and check it above. You can switch practice mode at any time.' : 'Tap your answer above to continue.'}</p>}
       </div>
     </div>
   );

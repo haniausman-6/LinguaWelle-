@@ -1,3 +1,4 @@
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog.ts';
 import React, { useState } from 'react';
 import {
   X,
@@ -32,16 +33,20 @@ export const SessionRecapModal: React.FC<SessionRecapModalProps> = ({
   loading,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [playingWord, setPlayingWord] = useState<string | null>(null);
+
+  useAccessibleDialog(isOpen, onClose, 'session-recap-card', true);
 
   if (!isOpen) return null;
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     if (!summary) return;
-    const text = formatSummaryAsMarkdown(summary);
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2500);
+    try {
+      await navigator.clipboard.writeText(formatSummaryAsMarkdown(summary));
+      setCopied(true); setCopyError(null);
+      setTimeout(() => setCopied(false), 2500);
+    } catch { setCopyError('Copy is unavailable in this browser. You can download the review instead.'); }
   };
 
   const handleDownload = () => {
@@ -75,9 +80,13 @@ export const SessionRecapModal: React.FC<SessionRecapModalProps> = ({
     >
       <div
         id="session-recap-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Speaking session review"
         className="relative w-full max-w-3xl bg-white dark:bg-stone-900 rounded-t-3xl sm:rounded-2xl shadow-2xl border-t sm:border border-stone-200 dark:border-stone-800 overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[88vh] animate-in fade-in slide-in-from-bottom-4 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
+        {copyError && <p className="lw-alert m-3" role="status">{copyError}</p>}
         {/* Mobile Pull Bar Indicator */}
         <div className="sm:hidden w-12 h-1.5 bg-stone-300 dark:bg-stone-700 rounded-full mx-auto mt-2.5 mb-1 shrink-0" />
 

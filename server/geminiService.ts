@@ -136,30 +136,38 @@ Rules for "session summary":
 - All "practiceNext" steps MUST be in English.
 `;
 
-const CANDIDATE_MODELS = ['gemini-3.1-flash-lite', 'gemini-flash-latest', 'gemini-3.8-flash'];
+// Hosting may pin a tested model without changing the learning application.
+const CANDIDATE_MODELS = Array.from(new Set([process.env.GEMINI_MODEL || 'gemini-flash-latest', 'gemini-3.1-flash-lite']));
+
+function evaluationUnavailable(): never {
+  throw new Error('AI evaluation is temporarily unavailable. Please try again later.');
+}
+
+function practiceGenerationUnavailable(): never {
+  // A failed generation must reach the client's validated, topic-specific bank.
+  // Returning an unrelated question here would masquerade as a successful lesson.
+  throw new Error('AI question generation is temporarily unavailable.');
+}
 
 async function callWithModelFallback<T>(
   fn: (model: string) => Promise<T>,
   fallbackValue: () => T
 ): Promise<T> {
-  let lastErr: unknown;
   for (const model of CANDIDATE_MODELS) {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
-      // Set a 20-second timeout per model call to allow full schema generation
-      const result = await Promise.race([
+      return await Promise.race([
         fn(model),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error(`Timeout calling ${model}`)), 20000)
-        ),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => reject(new Error('AI request timed out')), 18000);
+        }),
       ]);
-      return result;
-    } catch (err) {
-      lastErr = err;
-      console.warn(`Model ${model} attempt failed:`, err);
+    } catch {
+      console.warn(`Model ${model} did not complete the request.`);
+    } finally {
+      if (timeout) clearTimeout(timeout);
     }
   }
-
-  console.warn('All Gemini models unavailable or timed out, using intelligent contextual fallback.');
   return fallbackValue();
 }
 
@@ -366,7 +374,7 @@ Provide your response in valid JSON following the schema.
 
       return parsed;
     },
-    () => getSmartConversationalFallback(messages, scenarioContext)
+    evaluationUnavailable
   );
 }
 
@@ -579,7 +587,7 @@ Create a structured written session review in valid JSON appropriate for this CE
 
       return parsed;
     },
-    () => getSmartSummaryFallback(messages, userLevelPreference)
+    evaluationUnavailable
   );
 }
 
@@ -882,123 +890,8 @@ CRITICAL EVALUATION MANDATES:
 
       return parsed;
     },
-    () => getSmartWritingEvaluationFallback(userText, taskTitle, targetLevel)
+    evaluationUnavailable
   );
-}
-
-function getSmartWritingEvaluationFallback(
-  userText: string,
-  taskTitle: string,
-  targetLevel: CEFRLevel
-): WritingEvaluationFeedback {
-  return {
-    originalText: userText,
-    correctedVersion: userText.trim()
-      ? userText.replace(/(\bi\b)/g, 'Ich').replace(/(\bsehr geehrte\b)/gi, 'Sehr geehrte')
-      : 'Guten Tag, vielen Dank für Ihre Mitteilung.',
-    levelAssessed: targetLevel,
-    feedbackEnglish: `Good overall communicative effort on "${taskTitle}"! Your draft conveys the core message clearly for level ${targetLevel}. Keep paying attention to verb positioning and noun capitalization.`,
-    score: {
-      totalScore: 82,
-      maxScore: 100,
-      gradeLabel: 'Gut bestanden',
-      scoreDisplay: '82/100 (Gut bestanden)',
-      rubricBreakdown: [
-        {
-          criterion: 'Aufgabenerfüllung (Task Fulfillment)',
-          score: 21,
-          maxScore: 25,
-          feedbackEnglish: 'Key points and communicative intention were adequately communicated.',
-        },
-        {
-          criterion: 'Kohärenz & Aufbau (Coherence & Structure)',
-          score: 20,
-          maxScore: 25,
-          feedbackEnglish: 'Clear paragraph structure with appropriate greeting and sign-off formulas.',
-        },
-        {
-          criterion: 'Wortschatz (Vocabulary Range)',
-          score: 21,
-          maxScore: 25,
-          feedbackEnglish: 'Appropriate level-specific lexicon with good register awareness.',
-        },
-        {
-          criterion: 'Grammatische Richtigkeit (Grammar Accuracy)',
-          score: 20,
-          maxScore: 25,
-          feedbackEnglish: 'Minor errors in capitalization and word order, but overall solid control.',
-        },
-      ],
-    },
-    importantMistakes: [
-      {
-        original: 'Groß- und Kleinschreibung',
-        corrected: 'Alle Substantive im Deutschen großschreiben',
-        explanationEnglish: 'In German, ALL nouns must begin with a capital letter (e.g. der Tag, das Haus, die E-Mail).',
-        category: 'spelling',
-        weaknessConcept: 'Noun Capitalization in German',
-      },
-      {
-        original: 'Verbposition im Nebensatz',
-        corrected: 'Konjugiertes Verb ans Satzende stellen',
-        explanationEnglish: 'In German subordinate clauses introduced by conjunctions such as "weil", "dass", or "obwohl", the conjugated verb must be placed at the very end of the clause.',
-        category: 'word-order',
-        weaknessConcept: 'Verb-End in Subordinate Clauses',
-      },
-    ],
-    usefulVocabularyAndPhrases: [
-      {
-        german: 'Ich wende mich mit einer Bitte an Sie.',
-        english: 'I am writing to you with a request.',
-        contextOrTip: 'Standard professional opening for requests and inquiries.',
-      },
-      {
-        german: 'Über eine baldige Rückmeldung würde ich mich freuen.',
-        english: 'I would appreciate a prompt reply.',
-        contextOrTip: 'Polite formal closing before the signature.',
-      },
-      {
-        german: 'Bitte entschuldigen Sie die Unannehmlichkeiten.',
-        english: 'Please excuse the inconvenience.',
-        contextOrTip: 'Helpful polite apology in complaints and reschedule requests.',
-      },
-    ],
-    mainWeaknesses: [
-      {
-        title: 'Verb Position in Subordinate Clauses (Nebensätze)',
-        problemArea: 'verb-position',
-        descriptionEnglish: 'Placing the conjugated verb in position 2 instead of at the very end of subordinate clauses introduced by "weil", "dass", or "wenn".',
-        severity: 'moderate',
-        recommendationEnglish: 'Remember the "verb-kick" rule: subordinate conjunctions kick the conjugated verb to the final spot in the clause.',
-      },
-    ],
-    followUpExercise: {
-      id: `followup-fallback-${Date.now()}`,
-      title: 'Folgeübung: Terminabsage mit Begründung (Targeted Follow-up)',
-      category: 'appointment',
-      level: targetLevel,
-      situationGerman: 'Sie können einen vereinbarten Termin am Freitag nicht wahrnehmen. Schreiben Sie eine kurze E-Mail und begründen Sie die Absage mit "weil".',
-      instructionsEnglish: 'Write an email explaining why you cannot make the appointment using "weil" clauses to reinforce verb-end word order.',
-      starterGerman: 'Sehr geehrte Damen und Herren,\nleider muss ich unseren Termin absagen, weil ich...',
-      targetedWeakness: 'Verb Position in Subordinate Clauses ("weil")',
-      targetedWeaknessExplanation: 'This new scenario gives you focused practice formulating reasons with "weil" and placing the conjugated verb at the very end.',
-      recommendedKeyPhrases: [
-        { german: 'weil ich beruflich verhindert bin', english: 'because I am indisposed with work' },
-        { german: 'Wäre es möglich, den Termin zu verschieben?', english: 'Would it be possible to reschedule the appointment?' },
-      ],
-      sampleHighQualityAnswer: 'Sehr geehrte Damen und Herren, leider muss ich unseren Termin am Freitag absagen, weil ich kurzfristig eine Dienstreise antreten muss. Wäre es möglich, den Termin auf nächsten Dienstag zu verschieben? Mit freundlichen Grüßen.',
-      targetWordCount: '30–45 Wörter',
-      bulletPointsGerman: [
-        'Absage des Termins',
-        'Begründung mit "weil"',
-        'Neuen Terminvorschlag machen',
-      ],
-    },
-    tipsEnglish: [
-      'Practice identifying the subject and conjugated verb in every sentence before submitting.',
-      'Check all nouns to make sure they begin with a capital letter.',
-    ],
-  };
 }
 
 // Resilient contextual fallbacks if cloud API encounters temporary demand spikes
@@ -1673,17 +1566,7 @@ EVALUATION CRITERIA:
       const text = response.text || '';
       return JSON.parse(text);
     },
-    () => {
-      const lower = learnerSentence.toLowerCase();
-      const wordStem = targetWord.replace(/^(der|die|das)\s+/i, '').toLowerCase();
-      const containsWord = lower.includes(wordStem);
-      return {
-        isCorrect: containsWord,
-        feedback: containsWord
-          ? `Great job using "${targetWord}" in your sentence!`
-          : `Make sure to incorporate the target word "${targetWord}" into your German sentence.`,
-      };
-    }
+    evaluationUnavailable
   );
 }
 
@@ -2131,27 +2014,7 @@ ${excludeSnippets.map((s, i) => `   [${i + 1}] "${s}"`).join('\n') || '   (None 
       }
       throw new Error('Empty exercises array from model');
     },
-    () => {
-      // High-quality static fallback
-      return [
-        {
-          id: `adaptive-fallback-${Date.now()}-1`,
-          level,
-          type: typeDesc,
-          question: level === 'A1'
-            ? 'Ergänze den Satz: "Am Wochenende ______ ich meine Großeltern in Köln."'
-            : 'Ergänze den Satz: "Obwohl das Wetter schlecht war, ______ wir spazieren gegangen."',
-          instructionEnglish: `Targeted practice for ${skillOrConcept}. Choose the correct verb form.`,
-          options: level === 'A1'
-            ? ['besuche', 'besuchst', 'besucht', 'besuchen']
-            : ['sind', 'haben', 'waren', 'wurden'],
-          correctAnswer: level === 'A1' ? 'besuche' : 'sind',
-          explanationEnglish: level === 'A1'
-            ? 'First person singular ("ich") takes the ending "-e" in the present tense.'
-            : '"Spazieren gehen" expresses physical motion and always forms the Perfekt past tense with the auxiliary verb "sein" (wir sind gegangen).',
-        },
-      ];
-    }
+    practiceGenerationUnavailable
   );
 }
 
@@ -2235,17 +2098,7 @@ REQUIREMENTS:
         difficultySublevel,
       };
     },
-    () => ({
-      question: `Wende die Regel an: "${keyRule}"`,
-      options: [
-        'Ich freue mich auf die Reise nach Wien.',
-        'Ich freue mich über die Reise nach Wien morgen.',
-        'Auf die Reise nach Wien ich freue mich.',
-      ],
-      correctIndex: 0,
-      explanation: `In German, the verb 'sich freuen auf + Akkusativ' is used for anticipated future events ("looking forward to"). Key rule: ${keyRule}`,
-      difficultySublevel,
-    })
+    practiceGenerationUnavailable
   );
 }
 
@@ -2580,20 +2433,7 @@ REQUIREMENTS:
       }
       throw new Error('Empty test questions returned');
     },
-    () => [
-      {
-        id: `test-fallback-${level}-${Date.now()}`,
-        level,
-        question: 'Welcher Satz ist grammatisch korrekt?',
-        options: [
-          'Er wartet auf seine Freundin am Bahnhof.',
-          'Er wartet für seine Freundin am Bahnhof.',
-          'Er wartet über seine Freundin am Bahnhof.',
-        ],
-        correctIndex: 0,
-        explanationEnglish: 'The prepositional verb "warten" always requires "auf + Akkusativ" (to wait for someone).',
-      },
-    ]
+    practiceGenerationUnavailable
   );
 }
 

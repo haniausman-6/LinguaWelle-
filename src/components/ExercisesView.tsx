@@ -1,3 +1,5 @@
+import { buildDailyPractice, DAILY_TOPICS } from '../data/dailyPracticeBank.ts';
+import { fetchLearning } from '../services/moduleRequest.ts';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   CheckCircle2,
@@ -35,7 +37,7 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({ currentLevel, onNa
   const [isGeneratingNew, setIsGeneratingNew] = useState(false);
   const [generationFeedback, setGenerationFeedback] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<'all' | 'word-order' | 'grammar' | 'mastered'>('all');
-  const [, setProgressTick] = useState(0);
+  const [progressTick, setProgressTick] = useState(0);
 
   // Subscribe to exercise progress changes
   useEffect(() => {
@@ -55,7 +57,7 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({ currentLevel, onNa
   // Overall statistics
   const currentSublevel = useMemo(() => {
     return exerciseProgressStorage.getDifficultySublevel(`Drills-${currentLevel}`, currentLevel);
-  }, [currentLevel]);
+  }, [currentLevel, progressTick]);
 
   const handleSelectOption = (exerciseId: string, option: string, isCorrectOption: boolean) => {
     if (selectedAnswers[exerciseId] !== undefined) return;
@@ -103,7 +105,7 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({ currentLevel, onNa
 
       const targetSublevel = advanceDifficulty ? Math.min(currentSublevel + 1, 5) : currentSublevel;
 
-      const res = await fetch('/api/adaptive/generate-exercises', {
+      const res = await fetchLearning('/api/adaptive/generate-exercises', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -121,6 +123,7 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({ currentLevel, onNa
       }
 
       const newExercises: ExerciseItem[] = await res.json();
+      if (!Array.isArray(newExercises) || !newExercises.length || newExercises.some(ex => !ex.id || !ex.question || !Array.isArray(ex.options) || !ex.options.includes(ex.correctAnswer) || typeof ex.explanationEnglish !== 'string')) throw new Error('The new questions were incomplete. Your existing exercises are still here.');
       if (newExercises.length > 0) {
         // Replace current set with fresh ones so user moves forward
         setExercises(newExercises);
@@ -131,7 +134,13 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({ currentLevel, onNa
       }
     } catch (e) {
       console.error('Failed to generate adaptive exercises:', e);
-      setGenerationFeedback('Could not generate new exercises right now. Please try again.');
+      const bankQuestions = buildDailyPractice({ level: currentLevel, topics: DAILY_TOPICS[currentLevel].slice(0, 3), count: 12, extra: true, seed: `exercises-${Date.now()}`, previous: exercises.map(exercise => exercise.question) }).questions.filter(question => question.section === 'grammar' && question.format === 'choice' && question.options.includes(question.answer)).slice(0, 6);
+      if (bankQuestions.length) {
+        setExercises(bankQuestions.map((question, index) => ({ id: `practice-bank-${currentLevel}-${Date.now()}-${index}`, level: currentLevel, type: 'multiple-choice', question: question.prompt, options: question.options, correctAnswer: question.answer, instructionEnglish: 'Choose the answer that completes the sentence.', explanationEnglish: question.explanation })));
+        setSelectedAnswers({});
+        setActiveFilter('all');
+        setGenerationFeedback('The AI tutor is unavailable, so this set uses the built-in practice bank. Your answers still count toward your progress.');
+      } else setGenerationFeedback(e instanceof Error ? e.message : 'New exercises are unavailable. You can retry this set.');
     } finally {
       setIsGeneratingNew(false);
       setTimeout(() => setGenerationFeedback(null), 5000);
@@ -150,7 +159,7 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({ currentLevel, onNa
       if (activeFilter === 'grammar') return ex.type !== 'word-order';
       return true;
     });
-  }, [exercises, activeFilter]);
+  }, [exercises, activeFilter, progressTick]);
 
   const answeredCount = Object.keys(selectedAnswers).length;
   const isFinished = answeredCount === exercises.length && exercises.length > 0;
@@ -158,24 +167,24 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({ currentLevel, onNa
   const isAced = isFinished && correctCount === exercises.length;
 
   return (
-    <div id="exercises-view" className="flex-1 overflow-y-auto p-4 sm:p-6 max-w-4xl mx-auto w-full space-y-6">
+    <div id="exercises-view" className="min-w-0 min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 max-w-4xl mx-auto w-full space-y-6">
       {/* Header Banner */}
-      <div className="bg-white dark:bg-stone-900 p-4 sm:p-5 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="lw-module-intro bg-white dark:bg-stone-900 p-4 sm:p-5 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-lg sm:text-xl font-bold text-stone-900 dark:text-stone-100">
-              {levelInfo.name} Übungen &amp; Drills ({currentLevel})
+              Practice exercises
             </h2>
             <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200 border border-amber-300">
               {currentLevel}
             </span>
             <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border border-stone-300 dark:border-stone-700 flex items-center gap-1">
               <TrendingUp className="w-3 h-3 text-amber-700 dark:text-amber-400" />
-              <span>Nuance Sub-level {currentSublevel}/5</span>
+              <span>Practice difficulty {currentSublevel}/5</span>
             </span>
           </div>
           <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400 mt-1">
-            Targeted drills testing grammar, Satzbildung (word order), and sentence mechanics. When you master exercises, the AI generates fresh material rather than repeating old questions.
+            Tap an answer to practise grammar and word order. Read the explanation after each question, then revise anything you missed.
           </p>
         </div>
 
@@ -200,7 +209,7 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({ currentLevel, onNa
             ) : (
               <>
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Generate New Material</span>
+                <span>New exercises</span>
               </>
             )}
           </button>
@@ -225,17 +234,18 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({ currentLevel, onNa
       )}
 
       {/* Filter Tabs */}
-      <div className="flex items-center justify-between gap-2 border-b border-stone-200 dark:border-stone-800 pb-2 overflow-x-auto">
-        <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 dark:border-stone-800 pb-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {[
-            { id: 'all', label: `All Drills (${exercises.length})` },
-            { id: 'word-order', label: 'Satzbildung (Word Order)' },
-            { id: 'grammar', label: 'Grammar Fill-ins' },
+            { id: 'all', label: `All exercises (${exercises.length})` },
+            { id: 'word-order', label: 'Word order' },
+            { id: 'grammar', label: 'Grammar' },
             { id: 'mastered', label: 'Mastered' },
           ].map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveFilter(tab.id as any)}
+              aria-pressed={activeFilter === tab.id}
               className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
                 activeFilter === tab.id
                   ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 shadow-2xs'
@@ -272,13 +282,13 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({ currentLevel, onNa
               <div>
                 <h4 className="text-sm sm:text-base font-bold text-stone-900 dark:text-stone-100">
                   {isAced
-                    ? 'Topic Mastered! Ready for fresh new exercises'
+                    ? 'Every answer correct — lovely work!'
                     : `Exercise Set Completed (${correctCount}/${exercises.length})`}
                 </h4>
                 <p className="text-xs text-stone-600 dark:text-stone-300 mt-0.5 leading-relaxed">
                   {isAced
-                    ? 'You aced these exercises! The AI will now generate brand new questions testing the same competency in new sentences rather than recycling old ones.'
-                    : 'Targeted revisions have been saved to your Weak Points hub. You can practice fresh exercises or review weak points.'}
+                    ? 'You answered this set correctly. Keep practising in new contexts to strengthen your skills over time.'
+                    : 'Your missed answers have been saved in mistake revision. Retry them here or practise the underlying rule.'}
                 </p>
               </div>
             </div>
@@ -288,7 +298,7 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({ currentLevel, onNa
               <button
                 id="generate-next-exercises-btn"
                 disabled={isGeneratingNew}
-                onClick={() => handleGenerateNewExercises(isAced)}
+                onClick={() => handleGenerateNewExercises(false)}
                 className="px-4 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all active:scale-95 disabled:opacity-50"
               >
                 {isGeneratingNew ? (
@@ -299,11 +309,12 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({ currentLevel, onNa
                 ) : (
                   <>
                     <Sparkles className="w-4 h-4" />
-                    <span>Generate Next Set (No Repeats)</span>
+                    <span>New exercise set</span>
                   </>
                 )}
               </button>
 
+              {!isAced && <button className="lw-button-secondary" onClick={() => setSelectedAnswers(previous => Object.fromEntries(Object.entries(previous).filter(([id, answer]) => exercises.find(ex => ex.id === id)?.correctAnswer === answer)))}>Retry missed answers</button>}
               {!isAced && onNavigateActivity && (
                 <button
                   onClick={() => onNavigateActivity('revision')}
@@ -322,7 +333,8 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({ currentLevel, onNa
       <div className="space-y-4">
         {filteredExercises.length === 0 ? (
           <div className="text-center py-10 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-6 text-stone-500 text-xs">
-            No exercises match the selected filter.
+            <p>No exercises match this filter yet.</p>
+            <button className="lw-button-secondary mt-3" onClick={() => setActiveFilter('all')}>Show all exercises</button>
           </div>
         ) : (
           filteredExercises.map((ex, index) => {

@@ -1,3 +1,4 @@
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog.ts';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Search,
@@ -72,21 +73,6 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
     }
   }, [isOpen]);
 
-  // Handle ESC key to close
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    if (isOpen) {
-      window.addEventListener('keydown', handleKeyDown);
-    }
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onClose]);
-
   // Compute search results
   const results = useMemo(() => {
     if (!isOpen) return [];
@@ -108,6 +94,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
   useEffect(() => {
     setIsFlippedCard(false);
   }, [selectedItemId]);
+
+  useAccessibleDialog(isOpen, onClose, 'global-search-modal-container', true);
 
   if (!isOpen) return null;
 
@@ -250,6 +238,9 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
     >
       <div
         id="global-search-modal-container"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Search lessons and vocabulary"
         className="bg-white dark:bg-stone-900 w-full sm:max-w-5xl h-full sm:h-[88vh] sm:rounded-2xl border border-stone-200 dark:border-stone-800 shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-150"
       >
         {/* Top Search Input Bar */}
@@ -260,6 +251,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
               <input
                 ref={searchInputRef}
                 id="global-search-input"
+                aria-label="Search lessons, exercises and vocabulary"
                 type="text"
                 value={searchQuery}
                 onChange={(e) => {
@@ -300,8 +292,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
           </div>
 
           {/* Filter Categories and Level Filter Bar */}
-          <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar pt-0.5">
-            <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {[
                 { id: 'all', label: 'All Content', icon: Layers },
                 { id: 'vocabulary', label: 'Vocabulary', icon: BookOpen },

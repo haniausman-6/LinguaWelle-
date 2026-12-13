@@ -11,10 +11,22 @@ import { exerciseProgressStorage } from './exerciseProgressStorage.ts';
 import { LEVEL_GRAMMAR } from '../data/levelCurriculum.ts';
 
 const PLAN_STORAGE_KEY = 'deutsch_daily_practice_plan_v1';
+const LEVEL_PLANS_STORAGE_KEY = 'linguawelle_daily_plans_by_level_v1';
+
+function validPlan(value: unknown): value is DailyPracticePlan {
+  const plan = value as DailyPracticePlan;
+  return !!plan && ['A1', 'A2', 'B1', 'B2'].includes(plan.level) && typeof plan.dateString === 'string' && Array.isArray(plan.items) && plan.items.every(item => item && typeof item.id === 'string') && Array.isArray(plan.completedItemIds);
+}
+
+function localDate(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
 
 export class DailyPracticeService {
   private static instance: DailyPracticeService;
   private cachedPlan: DailyPracticePlan | null = null;
+  private plansByLevel: Partial<Record<CEFRLevel, DailyPracticePlan>> = {};
   private listeners: Set<() => void> = new Set();
 
   private constructor() {
@@ -31,25 +43,32 @@ export class DailyPracticeService {
   private loadPlan(): void {
     if (typeof window === 'undefined') return;
     try {
-      const raw = localStorage.getItem(PLAN_STORAGE_KEY);
-      if (raw) {
-        this.cachedPlan = JSON.parse(raw);
+      const raw = localStorage.getItem(LEVEL_PLANS_STORAGE_KEY);
+      const stored = raw ? JSON.parse(raw) : {};
+      if (stored && typeof stored === 'object') {
+        for (const value of Object.values(stored)) if (validPlan(value)) this.plansByLevel[value.level] = value;
       }
-    } catch (e) {
-      console.warn('Failed to load daily practice plan:', e);
-      this.cachedPlan = null;
-    }
+    } catch (error) { console.warn('Could not read study plans:', error); }
+    try {
+      const raw = localStorage.getItem(PLAN_STORAGE_KEY);
+      const legacy = raw ? JSON.parse(raw) : null;
+      if (validPlan(legacy)) {
+        if (!this.plansByLevel[legacy.level]) this.plansByLevel[legacy.level] = legacy;
+        this.cachedPlan = this.plansByLevel[legacy.level] || legacy;
+      }
+    } catch (error) { console.warn('Could not read the previous study plan:', error); }
   }
 
   private savePlan(plan: DailyPracticePlan): void {
+    this.cachedPlan = plan;
+    this.plansByLevel[plan.level] = plan;
     if (typeof window === 'undefined') return;
     try {
-      this.cachedPlan = plan;
+      localStorage.setItem(LEVEL_PLANS_STORAGE_KEY, JSON.stringify(this.plansByLevel));
+      // Retain the legacy current-plan key for existing integrations.
       localStorage.setItem(PLAN_STORAGE_KEY, JSON.stringify(plan));
-      this.notifyListeners();
-    } catch (e) {
-      console.warn('Failed to save daily practice plan:', e);
-    }
+    } catch (error) { console.warn('Could not save study plans:', error); }
+    this.notifyListeners();
   }
 
   private notifyListeners(): void {
@@ -73,7 +92,8 @@ export class DailyPracticeService {
    * Generates or retrieves today's personalized practice plan
    */
   public getPlan(level: CEFRLevel, forceRefresh = false): DailyPracticePlan {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDate();
+    this.cachedPlan = this.plansByLevel[level] || null;
 
     // If cached plan matches today's date and same level, reuse it unless forceRefresh
     if (
@@ -86,6 +106,7 @@ export class DailyPracticeService {
     }
 
     const newPlan = this.generatePlanForToday(level, today);
+    if (forceRefresh) newPlan.completedItemIds = [];
     this.savePlan(newPlan);
     return newPlan;
   }
@@ -152,7 +173,7 @@ export class DailyPracticeService {
         title: `Expand Active Vocabulary (${level})`,
         germanTitle: 'Neuer Wortschatz',
         description: `Learn fresh AI-calibrated words to expand your ${level} repertoire.`,
-        reason: `You have mastered your current ${level} word deck! It's time to build new vocabulary.`,
+        reason: `You have learned ${masteredCardsCount} words in this deck. Add new vocabulary while keeping up with revision.`,
         estimatedMinutes: 4,
         priority: 'normal',
         level,
@@ -265,7 +286,7 @@ export class DailyPracticeService {
 
     const summary = unmasteredMistakes.length > 0
       ? `We noticed ${unmasteredMistakes.length} weak points from previous sessions. Today's session prioritizes correcting them with new exercise variations.`
-      : `Your error rate is low! Today focuses on balanced skill development across vocabulary, grammar, and active communication.`;
+      : `Today offers a balanced starting point: a little vocabulary, grammar, and communication practice.`;
 
     const focusArea = unmasteredMistakes.length > 0
       ? `Targeted Revision (${unmasteredMistakes[0].concept})`
@@ -279,7 +300,8 @@ export class DailyPracticeService {
       summary,
       focusArea,
       items,
-      completedItemIds: this.cachedPlan?.completedItemIds || [],
+      completedItemIds: this.cachedPlan?.level === level && this.cachedPlan.dateString === todayString
+        ? this.cachedPlan.completedItemIds.filter(id => items.some(item => item.id === id)) : [],
       lastGeneratedAt: new Date().toISOString(),
     };
   }
@@ -301,7 +323,7 @@ export class DailyPracticeService {
 
   public getCompletionPercentage(): number {
     if (!this.cachedPlan || this.cachedPlan.items.length === 0) return 0;
-    const completed = this.cachedPlan.completedItemIds.length;
+    const completed = this.cachedPlan.items.filter(item => this.cachedPlan!.completedItemIds.includes(item.id)).length;
     const total = this.cachedPlan.items.length;
     return Math.min(100, Math.round((completed / total) * 100));
   }
